@@ -83,7 +83,7 @@
                         {% for r in receipts %}
                         <tr>
                             <td>{{ r.pk }}</td>
-                            <td>{{ r.sale.contract_number|default:r.sale.id }}</td>
+                            <td>{{ r.sale.contract_number|default:r.sale.id }}{% if r.addendum_id %} <span class="badge badge-xs badge-outline">Adicional No. {{ r.addendum.number }}</span>{% endif %}</td>
                             <td>{{ r.date_paid|date:"d/m/Y" }}</td>
                             <td>{{ r.payment_method.name }}</td>
                             <td class="text-right font-semibold">${{ r.amount|floatformat:0|intcomma }}</td>

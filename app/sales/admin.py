@@ -1,7 +1,15 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import Sale, SaleFinish, ContractParty, PaymentPlan, PaymentSchedule
+from .models import (
+    Sale,
+    SaleFinish,
+    ContractParty,
+    PaymentPlan,
+    PaymentSchedule,
+    SaleAddendum,
+    SaleAddendumItem,
+)
 
 
 @admin.register(Sale)
@@ -45,3 +53,31 @@ class PaymentPlanAdmin(ModelAdmin):
     list_filter = ("status", "project")
     search_fields = ("sale__id",)
     inlines = [PaymentScheduleInline]
+
+
+class SaleAddendumItemInline(TabularInline):
+    model = SaleAddendumItem
+    extra = 0
+    fields = ("position", "description", "finish", "quantity", "unit", "unit_price")
+
+
+class AddendumScheduleInline(TabularInline):
+    model = PaymentSchedule
+    fk_name = "addendum"
+    extra = 0
+    can_delete = False
+    fields = ("numero_cuota", "fecha", "concepto", "valor_total", "capital", "interes", "saldo")
+    readonly_fields = fields
+    ordering = ("n",)
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SaleAddendum)
+class SaleAddendumAdmin(ModelAdmin):
+    list_display = ("__str__", "sale", "date", "total_value", "payment_mode", "status", "created_at")
+    list_filter = ("status", "payment_mode", "sale__project")
+    search_fields = ("sale__id", "sale__contract_number", "description")
+    readonly_fields = ("number", "created_by", "created_at", "updated_at")
+    inlines = [SaleAddendumItemInline, AddendumScheduleInline]

@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% load humanize permission_tags %}
+
+{% block title %}Acta de adicional No. {{ addendum.number }} · Contrato {{ contract.prefixed_contract_number|default:contract.contract_number }}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.6.0/fonts/remixicon.css">
+{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+    <div class="rounded-2xl border border-gray-200 bg-white/80 shadow-sm p-6 lg:p-8">
+        <div class="flex flex-wrap items-start justify-between gap-6">
+            <div class="space-y-2">
+                <div class="flex items-center gap-3">
+                    <span class="badge {% if addendum.status == 'SIGNED' %}badge-success{% elif addendum.status == 'ANNULLED' %}badge-error{% else %}badge-warning{% endif %}">{{ addendum.get_status_display }}</span>
+                    <span class="text-xs text-gray-500">{{ addendum.code }}</span>
+                </div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-gray-900">Acta de adicional No. {{ addendum.number }}</h1>
+                <p class="text-sm text-gray-600">
+                    <a href="{% url 'sales:contract_detail' contract.id %}" class="link link-hover">Contrato {{ contract.prefixed_contract_number|default:contract.contract_number }}</a>
+                    · {{ contract.project.name }} · {{ addendum.date|date:"Y-m-d" }}
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                <a href="{% url 'sales:contract_detail' contract.id %}" class="btn btn-neutral-elegant btn-sm sm:btn-md">Volver al contrato</a>
+                {% if can_annul and request.user|can_access:"sales:addendum_annul" %}
+                <label for="addendum_annul_modal" class="btn btn-outline btn-error btn-sm sm:btn-md">Anular</label>
+                {% endif %}
+                {% if addendum.signed_document and request.user|can_access:"sales:addendum_signed_document" %}
+                <a href="{% url 'sales:addendum_signed_document' contract.id addendum.id %}" target="_blank" class="btn btn-neutral-elegant btn-sm sm:btn-md" data-no-loading>
+                    <i class="ri-file-shield-2-line" aria-hidden="true"></i> Ver acta firmada
+                </a>
+                {% endif %}
+                {% if addendum.status == 'SIGNED' %}
+                <a href="{% url 'sales:addendum_pdf' contract.id addendum.id %}" class="btn btn-neutral-elegant btn-sm sm:btn-md" data-no-loading>
+                    <i class="ri-file-pdf-2-line" aria-hidden="true"></i> PDF sin firmas
+                </a>
+                {% endif %}
+                {% if addendum.status == 'SIGNED' and request.user|can_access:"finance:receipt_create" %}
+                <a href="{% url 'finance:receipt_create' contract.id %}?acta={{ addendum.id }}" class="btn btn-primary btn-sm sm:btn-md">
+                    <i class="ri-money-dollar-circle-line" aria-hidden="true"></i> Registrar pago
+                </a>
+                {% endif %}
+            </div>
+        </div>
+        <div class="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+            <div class="stat bg-base-100 border border-gray-100 rounded-xl">
+                <div class="stat-title text-xs">Valor del acta</div>
+                <div class="stat-value text-base sm:text-xl tabular-nums">$ {{ addendum.total_value|floatformat:0|intcomma }}</div>
+                <div class="stat-desc">Sin interés de financiación</div>
+            </div>
+            <div class="stat bg-base-100 border border-gray-100 rounded-xl">
+                <div class="stat-title text-xs">Forma de pago</div>
+                <div class="stat-value text-base sm:text-xl">{{ addendum.get_payment_mode_display }}</div>
+                <div class="stat-desc">{% if addendum.payment_mode == 'INSTALLMENTS' %}{{ addendum.installments_count }} cuotas · {{ addendum.get_periodicity_display|lower }}{% else %}Un solo pago{% endif %}</div>
+            </div>
+            <div class="stat bg-base-100 border border-gray-100 rounded-xl col-span-2 sm:col-span-1">
+                <div class="stat-title text-xs">Creada por</div>
+                <div class="stat-value text-base sm:text-xl">{% if addendum.created_by %}{{ addendum.created_by.get_full_name|default:addendum.created_by.username }}{% else %}—{% endif %}</div>
+                <div class="stat-desc">{{ addendum.created_at|date:"Y-m-d H:i" }}</div>
+            </div>
+        </div>
+    </div>
+
+    {% include "sales/partials/messages.html" %}
+
+    {% if addendum.status == 'DRAFT' %}
+    <section class="card bg-white border border-gray-200 shadow-sm" aria-labelledby="next-steps-title">
+        <div class="card-body gap-4">
+            <div>
+                <h2 id="next-steps-title" class="card-title">Próximos pasos</h2>
+                <p class="mt-1 text-sm text-gray-600">Mientras esté en borrador el acta no genera cobro ni cuotas.</p>
+            </div>
+            <ol class="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <li class="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                    <div class="flex items-center gap-2">
+                        <i class="ri-checkbox-circle-fill text-xl text-emerald-600" aria-hidden="true"></i>
+                        <span class="font-semibold text-gray-900">Borrador guardado</span>
+                        <span class="sr-only">(hecho)</span>
+                    </div>
+                    <p class="text-sm text-gray-600 flex-1">Revisa las líneas, el valor y las cuotas. Puedes cambiarlo hasta que se registre la firma.</p>
+                    {% if can_edit and request.user|can_access:"sales:addendum_edit" %}
+                    <a href="{% url 'sales:addendum_edit' contract.id addendum.id %}" class="btn btn-sm btn-neutral-elegant self-start">
+                        <i class="ri-pencil-line" aria-hidden="true"></i> Editar borrador
+                    </a>
+                    {% endif %}
+                </li>
+                <li class="flex flex-col gap-3 rounded-xl border border-gray-200 p-4">
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white" aria-hidden="true">2</span>
+                        <span class="font-semibold text-gray-900">Hacerla firmar</span>
+                    </div>
+                    <p class="text-sm text-gray-600 flex-1">Descarga el acta en PDF e imprímela para que la firmen el cliente y la constructora.</p>
+                    <a href="{% url 'sales:addendum_pdf' contract.id addendum.id %}" class="btn btn-sm {% if can_sign %}btn-neutral-elegant{% else %}btn-primary{% endif %} self-start" data-no-loading>
+                        <i class="ri-file-pdf-2-line" aria-hidden="true"></i> Descargar acta PDF
+                    </a>
+                </li>
+                <li class="flex flex-col gap-3 rounded-xl border border-gray-200 p-4">
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white" aria-hidden="true">3</span>
+                        <span class="font-semibold text-gray-900">Registrar la firma</span>
+                    </div>
+                    <p class="text-sm text-gray-600 flex-1">
+                        {% if can_sign %}Sube el acta firmada escaneada. Ahí se crea{{ installments|length|pluralize:"n" }} {{ installments|length }} cuota{{ installments|length|pluralize }} en el cronograma del contrato.{% else %}Solo se puede registrar la firma cuando el contrato esté aprobado.{% endif %}
+                    </p>
+                    {% if can_sign and request.user|can_access:"sales:addendum_sign" %}
+                    <label for="addendum_sign_modal" class="btn btn-sm btn-primary self-start">
+                        <i class="ri-quill-pen-line" aria-hidden="true"></i> Registrar firma
+                    </label>
+                    {% endif %}
+                </li>
+            </ol>
+        </div>
+    </section>
+    {% elif addendum.status == 'SIGNED' %}
+    <div role="alert" class="alert alert-success">
+        <i class="ri-checkbox-circle-line text-lg" aria-hidden="true"></i>
+        <span>Firmada el {{ addendum.signed_at|date:"Y-m-d" }}. Sus cuotas están en el cronograma del contrato y se cobran aparte de las del contrato.{% if has_payments %} Ya tiene pagos, así que no se puede anular.{% endif %}</span>
+    </div>
+    {% elif addendum.status == 'ANNULLED' %}
+    <div role="alert" class="alert alert-error">
+        <i class="ri-close-circle-line text-lg" aria-hidden="true"></i>
+        <span>Anulada el {{ addendum.annulled_at|date:"Y-m-d" }}{% if addendum.annulment_reason %}: {{ addendum.annulment_reason }}{% endif %}. No genera cobro.</span>
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
+        <div class="lg:col-span-3 card bg-white border border-gray-200 shadow-sm">
+            <div class="card-body space-y-4">
+                <h2 class="card-title flex items-center gap-2">
+                    <i class="ri-hammer-line text-gray-500" aria-hidden="true"></i>
+                    Qué se contrata
+                </h2>
+                {% if addendum.description %}
+                <div class="text-sm text-gray-700 whitespace-pre-line">{{ addendum.description }}</div>
+                {% endif %}
+                <div class="overflow-x-auto">
+                    <table class="table table-sm w-full">
+                        <thead>
+                            <tr>
+                                <th>Descripción</th>
+                                <th class="text-right">Cantidad</th>
+                                <th>Unidad</th>
+                                <th class="text-right">Valor unitario</th>
+                                <th class="text-right">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in items %}
+                            <tr>
+                                <td>{{ item.description }}</td>
+                                <td class="text-right tabular-nums">{{ item.quantity|floatformat:"-2" }}</td>
+                                <td>{{ item.unit|default:"—" }}</td>
+                                <td class="text-right tabular-nums">$ {{ item.unit_price|floatformat:0|intcomma }}</td>
+                                <td class="text-right tabular-nums">$ {{ item.total|floatformat:0|intcomma }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <th colspan="4" class="text-right">Total</th>
+                                <th class="text-right tabular-nums">$ {{ addendum.total_value|floatformat:0|intcomma }}</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="lg:col-span-2 card bg-white border border-gray-200 shadow-sm">
+            <div class="card-body space-y-3">
+                <h2 class="card-title flex items-center gap-2">
+                    <i class="ri-calendar-schedule-line text-gray-500" aria-hidden="true"></i>
+                    {% if schedule_items %}Cuotas en el cronograma{% elif addendum.status == 'ANNULLED' %}Cuotas{% else %}Cuotas que generará{% endif %}
+                </h2>
+                <div class="overflow-x-auto">
+                    <table class="table table-sm w-full whitespace-nowrap">
+                        <thead>
+                            <tr>
+                                <th>Cuota</th>
+                                <th>Fecha</th>
+                                <th class="text-right">Valor</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% if schedule_items %}
+                            {% for item in schedule_items %}
+                            <tr>
+                                <td>{{ item.concepto }}{{ item.numero_cuota }}</td>
+                                <td>{{ item.fecha|date:"Y-m-d" }}</td>
+                                <td class="text-right tabular-nums">$ {{ item.valor_total|floatformat:0|intcomma }}</td>
+                            </tr>
+                            {% endfor %}
+                            {% else %}
+                            {% for cuota in installments %}
+                            <tr>
+                                <td>AD{{ cuota.numero_cuota }}</td>
+                                <td>{{ cuota.fecha|date:"Y-m-d" }}</td>
+                                <td class="text-right tabular-nums">$ {{ cuota.valor|floatformat:0|intcomma }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="3" class="text-center text-gray-500 py-4">Sin cuotas.</td></tr>
+                            {% endfor %}
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="text-xs text-gray-500">Sin interés de financiación. Una cuota pagada tarde genera mora como las del contrato.</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if can_sign %}
+<input type="checkbox" id="addendum_sign_modal" class="modal-toggle"{% if open_modal == "sign" %} checked{% endif %}>
+<div class="modal" role="dialog" aria-labelledby="addendum-sign-title">
+    <div class="modal-box max-w-lg">
+        <h3 id="addendum-sign-title" class="text-lg font-semibold text-gray-900">Registrar acta firmada</h3>
+        <p class="mt-2 text-sm text-gray-600">Sube el acta firmada por el cliente. Al registrarla se crean {{ installments|length }} cuota{{ installments|length|pluralize }} por $ {{ addendum.total_value|floatformat:0|intcomma }} en el cronograma y el acta ya no se podrá editar.</p>
+        <form method="post" enctype="multipart/form-data" action="{% url 'sales:addendum_sign' contract.id addendum.id %}" class="mt-4 space-y-4">
+            {% csrf_token %}
+            <label class="form-control">
+                <span class="label-text font-medium mb-1">{{ sign_form.signed_document.label }}</span>
+                {{ sign_form.signed_document }}
+                {% for error in sign_form.signed_document.errors %}<span class="text-xs text-error mt-1">{{ error }}</span>{% endfor %}
+            </label>
+            <div class="modal-action">
+                <label for="addendum_sign_modal" class="btn btn-neutral-elegant">Cancelar</label>
+                <button type="submit" class="btn btn-primary">Registrar firma y crear cuotas</button>
+            </div>
+        </form>
+    </div>
+    <label class="modal-backdrop" for="addendum_sign_modal">Cerrar</label>
+</div>
+{% endif %}
+
+{% if can_annul %}
+<input type="checkbox" id="addendum_annul_modal" class="modal-toggle"{% if open_modal == "annul" %} checked{% endif %}>
+<div class="modal" role="dialog" aria-labelledby="addendum-annul-title">
+    <div class="modal-box max-w-lg">
+        <h3 id="addendum-annul-title" class="text-lg font-semibold text-gray-900">Anular acta No. {{ addendum.number }}</h3>
+        <p class="mt-2 text-sm text-gray-600">{% if schedule_items %}Se retiran sus {{ schedule_items|length }} cuota{{ schedule_items|length|pluralize }} del cronograma y deja de cobrarse.{% else %}El borrador queda anulado y no se podrá firmar.{% endif %} Esto no se puede deshacer.</p>
+        <form method="post" action="{% url 'sales:addendum_annul' contract.id addendum.id %}" class="mt-4 space-y-4">
+            {% csrf_token %}
+            <label class="form-control">
+                <span class="label-text font-medium mb-1">{{ annul_form.reason.label }}</span>
+                {{ annul_form.reason }}
+                {% for error in annul_form.reason.errors %}<span class="text-xs text-error mt-1">{{ error }}</span>{% endfor %}
+            </label>
+            <div class="modal-action">
+                <label for="addendum_annul_modal" class="btn btn-neutral-elegant">Cancelar</label>
+                <button type="submit" class="btn btn-error">Anular acta</button>
+            </div>
+        </form>
+    </div>
+    <label class="modal-backdrop" for="addendum_annul_modal">Cerrar</label>
+</div>
+{% endif %}
+{% endblock %}

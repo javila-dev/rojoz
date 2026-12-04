@@ -45,9 +45,28 @@ class PaymentMethod(models.Model):
 # Recibo de caja (Recaudo)
 # ---------------------------------------------------------------------------
 
+class PaymentReceiptQuerySet(models.QuerySet):
+    def for_contract(self):
+        """Recibos que abonan al contrato original (sin destino de acta)."""
+        return self.filter(addendum__isnull=True)
+
+    def for_addenda(self):
+        """Recibos que abonan a actas de adicional."""
+        return self.filter(addendum__isnull=False)
+
+
 class PaymentReceipt(models.Model):
     sale = models.ForeignKey(
         "sales.Sale", on_delete=models.PROTECT, related_name="receipts"
+    )
+    addendum = models.ForeignKey(
+        "sales.SaleAddendum",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="receipts",
+        verbose_name="Destino (acta de adicional)",
+        help_text="Vacío: el pago abona al contrato. Con acta: abona solo a las cuotas de esa acta.",
     )
     amount = models.DecimalField("Valor recibido", max_digits=14, decimal_places=2)
     date_registered = models.DateTimeField("Fecha de registro", auto_now_add=True)
@@ -74,11 +93,20 @@ class PaymentReceipt(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects = PaymentReceiptQuerySet.as_manager()
+
     class Meta:
         ordering = ["-date_registered"]
 
     def __str__(self):
         return f"Recibo #{self.pk} – ${self.amount:,.0f}"
+
+    def target_schedule_items(self):
+        """Cuotas a las que puede aplicarse este recibo según su destino."""
+        plan = self.sale.payment_plan
+        if self.addendum_id:
+            return plan.schedule_items.filter(addendum_id=self.addendum_id)
+        return plan.contract_items()
 
     # ------------------------------------------------------------------
     # Aplicación automática del pago al cronograma
@@ -86,6 +114,9 @@ class PaymentReceipt(models.Model):
     @transaction.atomic
     def apply_to_schedule(self, *, skip_mora=None):
         """Distribuye el monto del recibo en el cronograma de la venta.
+
+        Solo toca las cuotas de su destino: las del contrato si el recibo no
+        tiene acta, o las de su acta de adicional.
 
         Orden de aplicación por cada cuota (cronológico):
           1. Interés de mora
@@ -102,7 +133,7 @@ class PaymentReceipt(models.Model):
         grace_days = project.payment_grace_days
         mora_rate = project.mora_rate_monthly / Decimal("100")
 
-        schedule_items = plan.schedule_items.order_by("n", "fecha")
+        schedule_items = self.target_schedule_items().order_by("n", "fecha")
         remaining = self.amount
 
         for item in schedule_items:
@@ -209,6 +240,15 @@ class TreasuryReceiptRequestState(models.Model):
         related_name="receipt_requests",
         null=True,
         blank=True,
+    )
+    addendum = models.ForeignKey(
+        "sales.SaleAddendum",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="receipt_requests",
+        verbose_name="Destino (acta de adicional)",
+        help_text="Vacío: el pago es para el contrato. Con acta: para las cuotas de esa acta.",
     )
     client_name = models.CharField("Cliente", max_length=200, blank=True)
     project_name = models.CharField("Proyecto", max_length=200, blank=True)

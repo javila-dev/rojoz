@@ -46,7 +46,9 @@ from .forms import (
     PaymentReceiptForm,
     TreasuryReceiptRequestForm,
 )
+from .balances import sale_balance
 from .api_views import (
+    addendum_destination_error,
     _to_decimal,
     _validate_business_rules,
     _validation_result_from_alerts,
@@ -142,6 +144,7 @@ def receipt_request_list(request):
         {"id": str(s.id), "label": _sale_dropdown_label(s)}
         for s in create_form.fields["sale"].queryset.prefetch_related("parties")
     ]
+    addendum_choices = create_form.addendum_choices()
     show_create_modal = False
     if request.method == "POST":
         create_form = TreasuryReceiptRequestForm(request.POST, request.FILES)
@@ -171,7 +174,7 @@ def receipt_request_list(request):
             )
 
     qs = (
-        TreasuryReceiptRequestState.objects.select_related("sale__project", "linked_receipt")
+        TreasuryReceiptRequestState.objects.select_related("sale__project", "linked_receipt", "addendum")
         .order_by("-created_at")
     )
     status = (request.GET.get("status") or "").strip()
@@ -246,6 +249,7 @@ def receipt_request_list(request):
             "create_form": create_form,
             "show_create_modal": show_create_modal,
             "sale_choices": sale_choices,
+            "addendum_choices": addendum_choices,
         },
     )
 
@@ -285,7 +289,7 @@ def receipt_request_create(request):
     return render(
         request,
         "finance/receipt_request_form.html",
-        {"form": form, "sale_choices": sale_choices},
+        {"form": form, "sale_choices": sale_choices, "addendum_choices": form.addendum_choices()},
     )
 
 
@@ -349,6 +353,9 @@ def _create_receipt_from_request(request, item, payment_method_id):
     """Emite el recibo de una solicitud ya validada. Devuelve ``(recibo, error)``."""
     if not item.sale_id:
         return None, "La solicitud no tiene contrato asociado."
+    destination_error = addendum_destination_error(item.sale, item.addendum)
+    if destination_error and not item.linked_receipt_id:
+        return None, destination_error
 
     method = None
     if payment_method_id:
@@ -370,6 +377,7 @@ def _create_receipt_from_request(request, item, payment_method_id):
     if not receipt:
         receipt = PaymentReceipt.objects.create(
             sale=item.sale,
+            addendum=item.addendum,
             amount=item.amount_reported,
             date_paid=item.payment_date or date.today(),
             payment_method=method,
@@ -701,8 +709,11 @@ def _compute_sale_liquidation_snapshot(sale, scales=None):
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
 
+    # Las actas de adicional no generan comisión ni cuentan para liberarla.
     total_paid = (
-        PaymentReceipt.objects.filter(sale=sale).aggregate(total=Sum("amount"))["total"]
+        PaymentReceipt.objects.filter(sale=sale)
+        .for_contract()
+        .aggregate(total=Sum("amount"))["total"]
         or Decimal("0")
     )
     total_paid = Decimal(total_paid).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -1258,21 +1269,22 @@ def payment_method_delete(request, project_id, pk):
 def receipt_list(request, sale_id):
     sale = get_object_or_404(Sale, pk=sale_id)
     receipts = PaymentReceipt.objects.filter(sale=sale).select_related(
-        "payment_method", "created_by"
+        "payment_method", "created_by", "addendum"
     )
 
     # Resumen de cartera
     total_paid = receipts.aggregate(t=Sum("amount"))["t"] or Decimal("0")
     total_surplus = receipts.aggregate(t=Sum("surplus"))["t"] or Decimal("0")
+    balance = sale_balance(sale, sale.final_price, with_schedule=True)
 
     schedule_items = []
     if hasattr(sale, "payment_plan"):
-        schedule_items = sale.payment_plan.schedule_items.order_by("n", "fecha")
+        schedule_items = sale.payment_plan.contract_items().order_by("n", "fecha")
 
     # Detalle de aplicaciones agrupadas por (recibo, cuota)
     raw_apps = (
         PaymentApplication.objects.filter(receipt__sale=sale)
-        .select_related("receipt", "schedule_item")
+        .select_related("receipt", "schedule_item__addendum")
         .order_by("receipt__date_paid", "schedule_item__n")
     )
     grouped = {}
@@ -1304,6 +1316,7 @@ def receipt_list(request, sale_id):
             "receipts": receipts,
             "total_paid": total_paid,
             "total_surplus": total_surplus,
+            "balance": balance,
             "schedule_items": schedule_items,
             "applications": applications,
         },
@@ -1320,7 +1333,7 @@ def account_statement_pdf(request, sale_id):
     parties = sale.parties.all()
 
     receipts = PaymentReceipt.objects.filter(sale=sale).select_related(
-        "payment_method", "created_by"
+        "payment_method", "created_by", "addendum"
     )
     total_paid = receipts.aggregate(t=Sum("amount"))["t"] or Decimal("0")
     total_surplus = receipts.aggregate(t=Sum("surplus"))["t"] or Decimal("0")
@@ -1328,18 +1341,19 @@ def account_statement_pdf(request, sale_id):
 
     schedule_items = []
     if payment_plan:
-        schedule_items = payment_plan.schedule_items.order_by("n", "fecha")
+        schedule_items = payment_plan.contract_items().order_by("n", "fecha")
 
     # Application detail grouped by (receipt, cuota)
     raw_apps = (
         PaymentApplication.objects.filter(receipt__sale=sale)
-        .select_related("receipt", "schedule_item")
+        .select_related("receipt", "schedule_item__addendum")
         .order_by("receipt__date_paid", "schedule_item__n")
     )
     grouped = {}
     total_capital_applied = Decimal("0")
     total_interes_applied = Decimal("0")
     total_mora_applied = Decimal("0")
+    contract_capital_applied = Decimal("0")
     for app in raw_apps:
         key = (app.receipt_id, app.schedule_item_id)
         if key not in grouped:
@@ -1353,6 +1367,8 @@ def account_statement_pdf(request, sale_id):
         if app.concept == "CAP":
             grouped[key]["capital"] += app.amount
             total_capital_applied += app.amount
+            if app.schedule_item.addendum_id is None:
+                contract_capital_applied += app.amount
         elif app.concept == "INT":
             grouped[key]["interes"] += app.amount
             total_interes_applied += app.amount
@@ -1364,9 +1380,9 @@ def account_statement_pdf(request, sale_id):
         row["total"] = row["capital"] + row["interes"] + row["mora"]
     total_applied = total_capital_applied + total_interes_applied + total_mora_applied
 
-    # Pending capital
+    # Pending capital del contrato original (las actas de adicional van aparte)
     total_capital = payment_plan.price_total if payment_plan else (sale.final_price or Decimal("0"))
-    pending_capital = total_capital - total_capital_applied
+    pending_capital = total_capital - contract_capital_applied
 
     from django.utils import timezone
     context = {
@@ -1385,6 +1401,7 @@ def account_statement_pdf(request, sale_id):
         "total_mora_applied": total_mora_applied,
         "total_applied": total_applied,
         "pending_capital": pending_capital,
+        "balance": sale_balance(sale, total_capital, with_schedule=True),
         "today": timezone.now(),
     }
 
@@ -1507,6 +1524,7 @@ def _filtered_project_receipts(request, project):
         "payment_method",
         "created_by",
         "sale__project",
+        "addendum",
     )
     date_from = parse_date(request.GET.get("from"))
     date_to = parse_date(request.GET.get("to"))
@@ -1586,6 +1604,7 @@ def receipt_project_export_excel(request, project_id):
         [
             "Recibo",
             "Contrato",
+            "Destino",
             "Fecha pago",
             "Forma de pago",
             "Valor",
@@ -1599,6 +1618,7 @@ def receipt_project_export_excel(request, project_id):
             [
                 r.pk,
                 r.sale.contract_number or r.sale.id,
+                f"Adicional No. {r.addendum.number}" if r.addendum_id else "Contrato",
                 r.date_paid.strftime("%Y-%m-%d"),
                 r.payment_method.name,
                 f"{r.amount:.2f}",
@@ -1645,10 +1665,9 @@ def receipt_project_export_pdf(request, project_id):
 
 def receipt_create(request, sale_id):
     sale = get_object_or_404(Sale, pk=sale_id)
-    project = sale.project
 
     if request.method == "POST":
-        form = PaymentReceiptForm(request.POST, request.FILES, project=project)
+        form = PaymentReceiptForm(request.POST, request.FILES, sale=sale)
         if form.is_valid():
             receipt = form.save(commit=False)
             receipt.sale = sale
@@ -1658,7 +1677,11 @@ def receipt_create(request, sale_id):
             receipt.apply_to_schedule()
             return redirect("finance:receipt_list", sale_id=sale.id)
     else:
-        form = PaymentReceiptForm(project=project)
+        initial = {}
+        addendum_id = request.GET.get("acta")
+        if addendum_id and addendum_id.isdigit():
+            initial["addendum"] = int(addendum_id)
+        form = PaymentReceiptForm(sale=sale, initial=initial)
 
     return render(
         request,

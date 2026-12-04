@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load humanize %}
+{% load humanize permission_tags %}
 
 {% block title %}Contrato {{ contract.contract_number|default:contract.id }}{% endblock %}
 
@@ -31,6 +31,9 @@
                         {% endif %}
                         {% if can_edit %}
                         <li><a href="{% url 'sales:contract_edit_flow' contract.id %}">Editar en flujo</a></li>
+                        {% endif %}
+                        {% if can_create_addendum and request.user|can_access:"sales:addendum_create" %}
+                        <li><a href="{% url 'sales:addendum_create' contract.id %}">Nueva acta de adicional</a></li>
                         {% endif %}
                         {% if contract.status == contract.State.PENDING %}
                         <li><label for="contract_parties_modal">Gestionar terceros</label></li>
@@ -111,6 +114,8 @@
         </div>
     </div>
 
+    {% include "sales/partials/messages.html" %}
+
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="lg:col-span-2 space-y-6">
             <div class="card bg-white border border-gray-200 shadow-sm">
@@ -153,6 +158,39 @@
                         </div>
                         {% empty %}
                         <div class="text-sm text-gray-500">Sin acabados adicionales.</div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="card bg-white border border-gray-200 shadow-sm">
+                <div class="card-body">
+                    <div class="flex items-center justify-between gap-3">
+                        <h2 class="card-title flex items-center gap-2">
+                            <i class="ri-file-add-line text-gray-500" aria-hidden="true"></i>
+                            Actas de adicional
+                        </h2>
+                        {% if can_create_addendum and request.user|can_access:"sales:addendum_create" %}
+                        <a href="{% url 'sales:addendum_create' contract.id %}" class="btn btn-sm btn-neutral-elegant"><i class="ri-add-line" aria-hidden="true"></i> Nueva acta</a>
+                        {% endif %}
+                    </div>
+                    <p class="text-sm text-gray-600">Obra o acabados contratados después de firmar. Se cobran aparte del contrato.</p>
+                    <div class="mt-4 space-y-2">
+                        {% for addendum in addenda %}
+                        <a href="{% url 'sales:addendum_detail' contract.id addendum.id %}" class="flex flex-wrap items-center justify-between gap-3 border border-gray-100 rounded-xl p-4 hover:border-gray-300 transition-colors">
+                            <div class="min-w-0">
+                                <div class="text-sm font-semibold text-gray-900">Acta No. {{ addendum.number }} · {{ addendum.date|date:"Y-m-d" }}</div>
+                                <div class="text-xs text-gray-500 truncate">{{ addendum.description|default:"Sin descripción"|truncatechars:90 }}</div>
+                            </div>
+                            <div class="flex items-center gap-3">
+                                <span class="text-sm font-semibold tabular-nums">$ {{ addendum.total_value|floatformat:0|intcomma }}</span>
+                                <span class="badge badge-sm {% if addendum.status == 'SIGNED' %}badge-success{% elif addendum.status == 'ANNULLED' %}badge-error{% else %}badge-warning{% endif %}">{% if addendum.status == 'DRAFT' %}Pendiente de firma{% else %}{{ addendum.get_status_display }}{% endif %}</span>
+                            </div>
+                        </a>
+                        {% empty %}
+                        <div class="rounded-xl border border-dashed border-gray-300 p-4 text-sm text-gray-500">
+                            {% if can_create_addendum %}Si el cliente pide obra o acabados extra después de firmar, créalos aquí con <span class="font-medium text-gray-700">Nueva acta</span>.{% elif contract.status != contract.State.APPROVED %}Sin actas de adicional. Se pueden crear cuando el contrato esté aprobado.{% else %}Sin actas de adicional.{% endif %}
+                        </div>
                         {% endfor %}
                     </div>
                 </div>

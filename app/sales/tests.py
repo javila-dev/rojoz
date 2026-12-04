@@ -929,3 +929,408 @@ class ContractListTests(BaseAppTestCase):
         )
         response = self.client.get(reverse("sales:contract_project_select"))
         self.assertRedirects(response, reverse("sales:contract_list"), fetch_redirect_response=False)
+
+
+class SaleAddendumInstallmentsTests(BaseAppTestCase):
+    def test_cash_is_a_single_installment(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from sales.addenda import build_installments
+        from sales.models import SaleAddendum
+
+        cuotas = build_installments(
+            Decimal("1500000"), SaleAddendum.PaymentMode.CASH, 5, date(2027, 1, 15), "MONTHLY"
+        )
+
+        self.assertEqual(len(cuotas), 1)
+        self.assertEqual(cuotas[0].valor, Decimal("1500000.00"))
+        self.assertEqual(cuotas[0].fecha, date(2027, 1, 15))
+        self.assertEqual(cuotas[0].saldo, Decimal("0"))
+
+    def test_installments_round_to_pesos_and_last_takes_the_remainder(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from sales.addenda import build_installments
+        from sales.models import SaleAddendum
+
+        cuotas = build_installments(
+            Decimal("1000"), SaleAddendum.PaymentMode.INSTALLMENTS, 3, date(2027, 1, 31), "QUARTERLY"
+        )
+
+        self.assertEqual([c.valor for c in cuotas], [Decimal("333"), Decimal("333"), Decimal("334.00")])
+        self.assertEqual(sum(c.valor for c in cuotas), Decimal("1000"))
+        self.assertEqual([c.fecha for c in cuotas], [date(2027, 1, 31), date(2027, 4, 30), date(2027, 7, 31)])
+        self.assertEqual(cuotas[-1].saldo, Decimal("0"))
+
+    def test_no_installments_without_value_or_date(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from sales.addenda import build_installments
+
+        self.assertEqual(build_installments(Decimal("0"), "CASH", 1, date(2027, 1, 1), "MONTHLY"), [])
+        self.assertEqual(build_installments(Decimal("100"), "CASH", 1, None, "MONTHLY"), [])
+
+
+class SaleAddendumViewTests(BaseAppTestCase):
+    def setUp(self):
+        from decimal import Decimal
+
+        self.project = Factory.project(name="Proyecto Actas")
+        self.house_type = Factory.house_type(project=self.project, name="Tipo Actas")
+        self.user = self.make_user(role=RoleCode.DIRECTOR, username="actas")
+        self.login_as(self.user)
+        self.grant_permissions(
+            RoleCode.DIRECTOR,
+            [
+                "sales:contract_detail",
+                "sales:addendum_create",
+                "sales:addendum_edit",
+                "sales:addendum_preview",
+                "sales:addendum_detail",
+                "sales:addendum_pdf",
+            ],
+        )
+        self.sale = Factory.sale(
+            project=self.project,
+            house_type=self.house_type,
+            status=Sale.State.APPROVED,
+            contract_number=700,
+        )
+        PaymentPlan.objects.create(
+            sale=self.sale,
+            project=self.project,
+            price_total=Decimal("390000000.00"),
+            finance_rate_monthly=Decimal("1.0000"),
+        )
+        self.party = ContractParty.objects.create(full_name="Cliente Actas", document_number="1020")
+        self.sale.parties.add(self.party)
+
+    def _post_data(self, **overrides):
+        data = {
+            "date": "2026-12-04",
+            "description": "Piscina y deck exterior",
+            "payment_mode": "INSTALLMENTS",
+            "installments_count": "3",
+            "first_due_date": "2027-01-15",
+            "periodicity": "MONTHLY",
+            "items-TOTAL_FORMS": "2",
+            "items-INITIAL_FORMS": "0",
+            "items-MIN_NUM_FORMS": "0",
+            "items-MAX_NUM_FORMS": "1000",
+            "items-0-finish": "",
+            "items-0-description": "Piscina 4x8",
+            "items-0-quantity": "1",
+            "items-0-unit": "global",
+            "items-0-unit_price": "25000000",
+            "items-1-finish": "",
+            "items-1-description": "Deck en madera",
+            "items-1-quantity": "12.5",
+            "items-1-unit": "m²",
+            "items-1-unit_price": "400000",
+        }
+        data.update(overrides)
+        return data
+
+    def _create_addendum(self, **overrides):
+        from sales.models import SaleAddendum
+
+        response = self.client.post(
+            reverse("sales:addendum_create", kwargs={"pk": self.sale.id}), self._post_data(**overrides)
+        )
+        return response, SaleAddendum.objects.filter(sale=self.sale).first()
+
+    def test_create_saves_draft_with_items_and_total_without_installments(self):
+        from decimal import Decimal
+
+        from sales.models import SaleAddendum
+
+        response, addendum = self._create_addendum()
+
+        self.assertIsNotNone(addendum)
+        self.assertRedirects(
+            response,
+            reverse("sales:addendum_detail", kwargs={"pk": self.sale.id, "addendum_id": addendum.id}),
+        )
+        self.assertEqual(addendum.number, 1)
+        self.assertEqual(addendum.status, SaleAddendum.Status.DRAFT)
+        self.assertEqual(addendum.total_value, Decimal("30000000.00"))
+        self.assertEqual(addendum.created_by, self.user)
+        self.assertEqual(list(addendum.items.values_list("description", flat=True)), ["Piscina 4x8", "Deck en madera"])
+        # Un borrador no genera obligación.
+        self.assertFalse(PaymentSchedule.objects.filter(addendum=addendum).exists())
+        self.assertTrue(SaleLog.objects.filter(sale=self.sale, action=SaleLog.Action.NOTE).exists())
+
+    def test_create_requires_at_least_one_item(self):
+        response, addendum = self._create_addendum(**{"items-TOTAL_FORMS": "0"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(addendum)
+        self.assertContains(response, "Agrega al menos una línea")
+
+    def test_installments_mode_requires_two_or_more(self):
+        response, addendum = self._create_addendum(installments_count="1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(addendum)
+
+    def test_cannot_create_on_pending_contract(self):
+        self.sale.status = Sale.State.PENDING
+        self.sale.save(update_fields=["status"])
+
+        response, addendum = self._create_addendum()
+
+        self.assertRedirects(response, reverse("sales:contract_detail", kwargs={"pk": self.sale.id}))
+        self.assertIsNone(addendum)
+
+    def test_edit_replaces_items_and_recomputes_total(self):
+        from decimal import Decimal
+
+        _, addendum = self._create_addendum()
+        first, second = addendum.items.order_by("position", "id")
+        data = self._post_data(**{
+            "payment_mode": "CASH",
+            "items-TOTAL_FORMS": "2",
+            "items-INITIAL_FORMS": "2",
+            "items-0-id": str(first.id),
+            "items-0-addendum": str(addendum.id),
+            "items-0-unit_price": "20000000",
+            "items-1-id": str(second.id),
+            "items-1-addendum": str(addendum.id),
+            "items-1-DELETE": "on",
+        })
+
+        response = self.client.post(
+            reverse("sales:addendum_edit", kwargs={"pk": self.sale.id, "addendum_id": addendum.id}), data
+        )
+
+        self.assertEqual(response.status_code, 302)
+        addendum.refresh_from_db()
+        self.assertEqual(addendum.total_value, Decimal("20000000.00"))
+        self.assertEqual(addendum.installments_count, 1)
+        self.assertEqual(addendum.items.count(), 1)
+
+    def test_signed_addendum_cannot_be_edited(self):
+        from sales.models import SaleAddendum
+
+        _, addendum = self._create_addendum()
+        addendum.status = SaleAddendum.Status.SIGNED
+        addendum.save(update_fields=["status"])
+
+        response = self.client.post(
+            reverse("sales:addendum_edit", kwargs={"pk": self.sale.id, "addendum_id": addendum.id}),
+            self._post_data(**{"items-0-unit_price": "1"}),
+        )
+
+        self.assertEqual(response.status_code, 302)
+        addendum.refresh_from_db()
+        self.assertNotEqual(addendum.total_value, 1)
+
+    def test_preview_returns_total_and_installments(self):
+        response = self.client.post(
+            reverse("sales:addendum_preview", kwargs={"pk": self.sale.id}), self._post_data()
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "30.000.000")
+        self.assertContains(response, "Cuota 3")
+        self.assertNotContains(response, "Cuota 4")
+
+    def test_detail_and_contract_page_list_the_addendum(self):
+        _, addendum = self._create_addendum()
+
+        detail = self.client.get(
+            reverse("sales:addendum_detail", kwargs={"pk": self.sale.id, "addendum_id": addendum.id})
+        )
+        contract = self.client.get(reverse("sales:contract_detail", kwargs={"pk": self.sale.id}))
+
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Cuotas que generará")
+        self.assertContains(contract, "Acta No. 1")
+
+    def test_pdf_renders(self):
+        _, addendum = self._create_addendum()
+
+        response = self.client.get(
+            reverse("sales:addendum_pdf", kwargs={"pk": self.sale.id, "addendum_id": addendum.id})
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+
+class SaleAddendumSignAnnulTests(BaseAppTestCase):
+    def setUp(self):
+        from datetime import date
+        from decimal import Decimal
+
+        from django.core.files.storage import InMemoryStorage
+
+        from sales.models import SaleAddendum, SaleAddendumItem
+
+        field = SaleAddendum._meta.get_field("signed_document")
+        self._original_storage = field.storage
+        field.storage = InMemoryStorage()
+
+        self.project = Factory.project(name="Proyecto Firmas")
+        self.house_type = Factory.house_type(project=self.project, name="Tipo Firmas")
+        self.user = self.make_user(role=RoleCode.DIRECTOR, username="firmas")
+        self.login_as(self.user)
+        self.grant_permissions(
+            RoleCode.DIRECTOR,
+            [
+                "sales:addendum_detail",
+                "sales:addendum_sign",
+                "sales:addendum_annul",
+                "sales:addendum_signed_document",
+            ],
+        )
+        self.sale = Factory.sale(
+            project=self.project,
+            house_type=self.house_type,
+            status=Sale.State.APPROVED,
+            contract_number=710,
+        )
+        self.plan = PaymentPlan.objects.create(
+            sale=self.sale,
+            project=self.project,
+            price_total=Decimal("390000000.00"),
+            finance_rate_monthly=Decimal("1.0000"),
+        )
+        for n in (1, 2):
+            PaymentSchedule.objects.create(
+                payment_plan=self.plan,
+                n=n,
+                numero_cuota=n,
+                fecha=date(2027, n, 1),
+                concepto="FN",
+                valor_total=Decimal("1000"),
+                capital=Decimal("1000"),
+                interes=Decimal("0"),
+                saldo=Decimal("0"),
+            )
+        self.addendum = SaleAddendum.objects.create(
+            sale=self.sale,
+            date=date(2026, 12, 4),
+            total_value=Decimal("1000.00"),
+            payment_mode=SaleAddendum.PaymentMode.INSTALLMENTS,
+            installments_count=3,
+            first_due_date=date(2027, 1, 15),
+            periodicity="MONTHLY",
+        )
+        SaleAddendumItem.objects.create(
+            addendum=self.addendum, description="Pérgola", quantity=1, unit_price=Decimal("1000")
+        )
+
+    def tearDown(self):
+        from sales.models import SaleAddendum
+
+        SaleAddendum._meta.get_field("signed_document").storage = self._original_storage
+
+    def _url(self, name):
+        return reverse(name, kwargs={"pk": self.sale.id, "addendum_id": self.addendum.id})
+
+    def _pdf(self, name="acta.pdf"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return SimpleUploadedFile(name, b"%PDF-1.4 acta firmada", content_type="application/pdf")
+
+    def _sign(self):
+        return self.client.post(self._url("sales:addendum_sign"), {"signed_document": self._pdf()})
+
+    def test_sign_creates_addendum_installments_after_contract_ones(self):
+        from decimal import Decimal
+
+        from sales.models import SaleAddendum
+
+        response = self._sign()
+
+        self.assertRedirects(response, self._url("sales:addendum_detail"))
+        self.addendum.refresh_from_db()
+        self.assertEqual(self.addendum.status, SaleAddendum.Status.SIGNED)
+        self.assertIsNotNone(self.addendum.signed_at)
+        self.assertTrue(self.addendum.signed_document.name)
+        items = list(self.addendum.schedule_items.order_by("n"))
+        self.assertEqual([i.n for i in items], [3, 4, 5])
+        self.assertEqual([i.concepto for i in items], ["AD", "AD", "AD"])
+        self.assertEqual([i.capital for i in items], [Decimal("333.00"), Decimal("333.00"), Decimal("334.00")])
+        self.assertTrue(all(i.interes == 0 for i in items))
+        # El contrato sigue con sus mismas cuotas.
+        self.assertEqual(self.plan.contract_items().count(), 2)
+
+    def test_sign_rejects_non_pdf(self):
+        from sales.models import SaleAddendum
+
+        response = self.client.post(
+            self._url("sales:addendum_sign"), {"signed_document": self._pdf("acta.docx")}
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "Solo se permiten archivos PDF", status_code=400)
+        self.addendum.refresh_from_db()
+        self.assertEqual(self.addendum.status, SaleAddendum.Status.DRAFT)
+        self.assertFalse(self.addendum.schedule_items.exists())
+
+    def test_cannot_sign_twice(self):
+        self._sign()
+        self._sign()
+
+        self.assertEqual(self.addendum.schedule_items.count(), 3)
+
+    def test_signed_document_is_served(self):
+        self._sign()
+
+        response = self.client.get(self._url("sales:addendum_signed_document"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b"".join(response.streaming_content), b"%PDF-1.4 acta firmada")
+
+    def test_annul_signed_addendum_removes_its_installments(self):
+        from sales.models import SaleAddendum
+
+        self._sign()
+
+        response = self.client.post(self._url("sales:addendum_annul"), {"reason": "El cliente desistió"})
+
+        self.assertRedirects(response, self._url("sales:addendum_detail"))
+        self.addendum.refresh_from_db()
+        self.assertEqual(self.addendum.status, SaleAddendum.Status.ANNULLED)
+        self.assertEqual(self.addendum.annulment_reason, "El cliente desistió")
+        self.assertFalse(self.addendum.schedule_items.exists())
+        self.assertEqual(self.plan.contract_items().count(), 2)
+
+    def test_annul_requires_reason(self):
+        from sales.models import SaleAddendum
+
+        response = self.client.post(self._url("sales:addendum_annul"), {"reason": ""})
+
+        self.assertEqual(response.status_code, 400)
+        self.addendum.refresh_from_db()
+        self.assertEqual(self.addendum.status, SaleAddendum.Status.DRAFT)
+
+    def test_cannot_annul_addendum_with_payments(self):
+        from datetime import date
+
+        from sales.models import SaleAddendum
+
+        self._sign()
+        receipt = Factory.receipt(
+            sale=self.sale,
+            addendum=self.addendum,
+            created_by=self.user,
+            amount="100.00",
+            date_paid_value=date(2027, 1, 10),
+        )
+        receipt.apply_to_schedule()
+
+        response = self.client.post(self._url("sales:addendum_annul"), {"reason": "Error"})
+
+        self.assertEqual(response.status_code, 302)
+        self.addendum.refresh_from_db()
+        self.assertEqual(self.addendum.status, SaleAddendum.Status.SIGNED)
+        self.assertEqual(self.addendum.schedule_items.count(), 3)
+        detail = self.client.get(self._url("sales:addendum_detail"))
+        self.assertContains(detail, "no se puede anular")

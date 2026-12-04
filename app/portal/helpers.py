@@ -1,7 +1,7 @@
 from decimal import Decimal
 from functools import wraps
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.shortcuts import redirect
 
 from sales.models import ContractParty, Sale
@@ -60,11 +60,17 @@ def verify_client_access(document_number, sale):
 
 
 def sale_summary(sale):
-    """Calcula resumen financiero para un contrato."""
+    """Calcula resumen financiero para un contrato.
+
+    El contrato y sus actas de adicional firmadas van por separado; ``totals``
+    los suma. Sin actas, ``totals`` coincide con el contrato.
+    """
+    from finance.balances import addenda_balance
     from finance.models import PaymentReceipt
 
     total_paid = (
         PaymentReceipt.objects.filter(sale=sale)
+        .for_contract()
         .aggregate(t=Sum("amount"))["t"] or Decimal("0")
     )
     total_surplus = (
@@ -74,14 +80,26 @@ def sale_summary(sale):
     final_price = sale.final_price or Decimal("0")
     pending = max(final_price - total_paid, Decimal("0"))
 
-    pct = 0
-    if final_price > 0:
-        pct = min(int(total_paid * 100 / final_price), 100)
+    addenda = addenda_balance(sale)
+    totals = {
+        "value": final_price + addenda["value"],
+        "paid": total_paid + addenda["paid"],
+        "pending": pending + addenda["pending"],
+    }
 
+    pct = 0
+    if totals["value"] > 0:
+        pct = min(int(totals["paid"] * 100 / totals["value"]), 100)
+
+    # Próxima cuota: la más cercana sin pagar, del contrato o de un acta firmada.
     next_installment = None
     plan = getattr(sale, "payment_plan", None)
     if plan:
-        for item in plan.schedule_items.order_by("n"):
+        signed_ids = [row["addendum"].pk for row in addenda["rows"]]
+        candidates = plan.schedule_items.filter(
+            Q(addendum__isnull=True) | Q(addendum_id__in=signed_ids)
+        ).select_related("addendum").order_by("fecha", "n")
+        for item in candidates:
             if not item.is_fully_paid:
                 next_installment = item
                 break
@@ -90,6 +108,10 @@ def sale_summary(sale):
         "total_paid": total_paid,
         "total_surplus": total_surplus,
         "pending": pending,
+        "final_price": final_price,
+        "addenda": addenda,
+        "has_addenda": bool(addenda["rows"]),
+        "totals": totals,
         "pct_paid": pct,
         "next_installment": next_installment,
     }

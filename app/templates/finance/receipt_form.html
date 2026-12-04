@@ -15,6 +15,14 @@
     <form method="post" enctype="multipart/form-data" class="card bg-white border border-gray-200 shadow-sm">
         {% csrf_token %}
         <div class="card-body space-y-6">
+            {% if form.addendum %}
+            <div>
+                <label class="label" for="{{ form.addendum.id_for_label }}"><span class="label-text">Destino del pago</span></label>
+                {{ form.addendum }}
+                <p class="text-xs text-gray-500 mt-1">El pago se aplica solo a las cuotas del destino elegido. Los pagos de adicionales no generan comisión.</p>
+                {{ form.addendum.errors }}
+            </div>
+            {% endif %}
             <div>
                 <label class="label"><span class="label-text">Valor recibido</span></label>
                 <div class="relative">

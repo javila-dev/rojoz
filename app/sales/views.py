@@ -308,7 +308,7 @@ def contract_list_approved(request, project_id):
 
 def _build_contract_detail_context(contract, request, document_form=None, party_form=None, open_parties_modal=False):
     payment_plan = contract.payment_plan if hasattr(contract, "payment_plan") else None
-    schedule_items = payment_plan.schedule_items.all() if payment_plan else []
+    schedule_items = payment_plan.contract_items() if payment_plan else []
     logs = contract.logs.all()
     scales = (
         SaleCommissionScale.objects.filter(sale=contract)
@@ -326,14 +326,15 @@ def _build_contract_detail_context(contract, request, document_form=None, party_
     if party_form is None:
         party_form = ContractPartyForm()
 
-    # Resumen de recaudos
+    # Resumen de recaudos del contrato original (las actas de adicional van aparte)
     from finance.models import PaymentApplication
     total_paid = (
-        contract.receipts.aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        contract.receipts.for_contract().aggregate(t=Sum("amount"))["t"] or Decimal("0")
     )
     total_capital_paid = (
         PaymentApplication.objects.filter(
             receipt__sale=contract,
+            schedule_item__addendum__isnull=True,
             concept=PaymentApplication.Concept.CAPITAL,
         ).aggregate(t=Sum("amount"))["t"]
         or Decimal("0")
@@ -343,7 +344,12 @@ def _build_contract_detail_context(contract, request, document_form=None, party_
     )
     pending_capital = total_capital - total_capital_paid
 
+    from .addendum_views import addenda_blocked_reason
+    addenda = contract.addenda.select_related("created_by").order_by("number")
+
     return {
+        "addenda": addenda,
+        "can_create_addendum": not addenda_blocked_reason(contract),
         "contract": contract,
         "payment_plan": payment_plan,
         "schedule_items": schedule_items,
@@ -468,7 +474,7 @@ def contract_schedule_pdf(request, pk):
     if not payment_plan:
         raise Http404("El contrato no tiene plan de pago.")
 
-    schedule_items = payment_plan.schedule_items.all()
+    schedule_items = payment_plan.contract_items()
     parties = contract.parties.all()
     context = {
         "contract": contract,
@@ -515,8 +521,8 @@ def contract_pdf(request, pk):
     )
     total_acabados = sum((sf.price_snapshot or Decimal("0")) for sf in acabados)
     payment_plan = getattr(contract, "payment_plan", None)
-    schedule_items = list(payment_plan.schedule_items.all()) if payment_plan else []
-    init_items = [item for item in schedule_items if str(item.concepto).upper() in ("CI", "CUOTA INICIAL")]
+    schedule_items = list(payment_plan.contract_items()) if payment_plan else []
+    init_items =[item for item in schedule_items if str(item.concepto).upper() in ("CI", "CUOTA INICIAL")]
     finance_items = [item for item in schedule_items if str(item.concepto).upper() in ("FN", "FINANCIACION", "FINANCIACIÓN")]
     init_first = init_items[0] if init_items else None
     init_last = init_items[-1] if init_items else None
@@ -2152,7 +2158,8 @@ def sale_flow_payment_confirm(request, project_id, adjudicacion_id):
             plan.save()
 
         items = (payload or {}).get("items", [])
-        PaymentSchedule.objects.filter(payment_plan=plan).delete()
+        # Solo se regeneran las cuotas del contrato; las de actas de adicional se conservan.
+        PaymentSchedule.objects.filter(payment_plan=plan, addendum__isnull=True).delete()
         PaymentSchedule.objects.bulk_create(
             [
                 PaymentSchedule(

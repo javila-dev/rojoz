@@ -3,7 +3,7 @@ URLs de la app Sales - Constructora Rojoz
 Incluye: Cotizador, Contratos, Firmas (Didit/Documenso), PDFs
 """
 from django.urls import path
-from . import views
+from . import addendum_views, views
 
 app_name = 'sales'
 
@@ -30,6 +30,16 @@ urlpatterns = [
     path('contrato/<uuid:pk>/documentos/nuevo/', views.sale_document_create, name='sale_document_create'),
     path('contrato/<uuid:pk>/documentos/<int:doc_id>/ver/', views.sale_document_view, name='sale_document_view'),
     path('contrato/<uuid:pk>/documentos/<int:doc_id>/eliminar/', views.sale_document_delete, name='sale_document_delete'),
+
+    # Actas de adicional (obra o acabados contratados después de firmar)
+    path('contrato/<uuid:pk>/adicionales/nuevo/', addendum_views.addendum_create, name='addendum_create'),
+    path('contrato/<uuid:pk>/adicionales/vista-previa/', addendum_views.addendum_preview, name='addendum_preview'),
+    path('contrato/<uuid:pk>/adicionales/<int:addendum_id>/', addendum_views.addendum_detail, name='addendum_detail'),
+    path('contrato/<uuid:pk>/adicionales/<int:addendum_id>/editar/', addendum_views.addendum_edit, name='addendum_edit'),
+    path('contrato/<uuid:pk>/adicionales/<int:addendum_id>/acta.pdf', addendum_views.addendum_pdf, name='addendum_pdf'),
+    path('contrato/<uuid:pk>/adicionales/<int:addendum_id>/firmar/', addendum_views.addendum_sign, name='addendum_sign'),
+    path('contrato/<uuid:pk>/adicionales/<int:addendum_id>/anular/', addendum_views.addendum_annul, name='addendum_annul'),
+    path('contrato/<uuid:pk>/adicionales/<int:addendum_id>/acta-firmada.pdf', addendum_views.addendum_signed_document, name='addendum_signed_document'),
 
     # Flujo de ventas (UI/UX)
     path('flujo/proyecto/', views.sale_flow_project, name='sale_flow_project'),

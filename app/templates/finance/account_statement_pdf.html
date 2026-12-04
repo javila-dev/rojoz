@@ -363,11 +363,19 @@
 
     <!-- ═══ SUMMARY BOXES ═══ -->
     <div class="summary-row">
+        {% if balance.has_addenda %}
+        <div class="summary-box box-total">
+            <div class="s-label">Valor total</div>
+            <div class="s-value">$ {{ balance.total.value|floatformat:0|intcomma }}</div>
+            <div class="s-sub">Contrato + adicionales</div>
+        </div>
+        {% else %}
         <div class="summary-box box-total">
             <div class="s-label">Valor contrato</div>
             <div class="s-value">$ {{ sale.final_price|floatformat:0|intcomma }}</div>
             <div class="s-sub">Incluye acabados</div>
         </div>
+        {% endif %}
         <div class="summary-box box-paid">
             <div class="s-label">Total recaudado</div>
             <div class="s-value">$ {{ total_paid|floatformat:0|intcomma }}</div>
@@ -375,7 +383,7 @@
         </div>
         <div class="summary-box box-pending">
             <div class="s-label">Saldo pendiente</div>
-            <div class="s-value">$ {{ pending_capital|floatformat:0|intcomma }}</div>
+            <div class="s-value">$ {% if balance.has_addenda %}{{ balance.total.pending|floatformat:0|intcomma }}{% else %}{{ pending_capital|floatformat:0|intcomma }}{% endif %}</div>
             <div class="s-sub">Capital por pagar</div>
         </div>
         {% if total_surplus > 0 %}
@@ -387,6 +395,43 @@
         {% endif %}
     </div>
 
+    <!-- ═══ CONTRATO / ADICIONALES / TOTAL ═══ -->
+    {% if balance.has_addenda %}
+    <div class="section-title"><span class="dot"></span> Resumen por concepto</div>
+    <table>
+        <thead>
+            <tr>
+                <th>Concepto</th>
+                <th class="text-right">Valor</th>
+                <th class="text-right">Recaudado</th>
+                <th class="text-right">Capital pendiente</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>Contrato</td>
+                <td class="text-right">$ {{ balance.contract.value|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ balance.contract.paid|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ balance.contract.pending|floatformat:0|intcomma }}</td>
+            </tr>
+            {% for row in balance.addenda.rows %}
+            <tr>
+                <td>Adicional No. {{ row.addendum.number }} · {{ row.addendum.description|truncatechars:45 }}</td>
+                <td class="text-right">$ {{ row.value|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ row.paid|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ row.pending|floatformat:0|intcomma }}</td>
+            </tr>
+            {% endfor %}
+            <tr class="total-row">
+                <td>Total</td>
+                <td class="text-right">$ {{ balance.total.value|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ balance.total.paid|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ balance.total.pending|floatformat:0|intcomma }}</td>
+            </tr>
+        </tbody>
+    </table>
+    {% endif %}
+
     <!-- ═══ RECEIPTS TABLE ═══ -->
     <div class="section-title"><span class="dot"></span> Recibos registrados</div>
     <table>
@@ -394,6 +439,7 @@
             <tr>
                 <th>#</th>
                 <th>Fecha pago</th>
+                {% if balance.has_addenda %}<th>Destino</th>{% endif %}
                 <th>Forma de pago</th>
                 <th class="text-right">Valor</th>
                 <th class="text-right">Saldo a favor</th>
@@ -405,6 +451,7 @@
             <tr>
                 <td>{{ r.pk }}</td>
                 <td>{{ r.date_paid|date:"d/m/Y" }}</td>
+                {% if balance.has_addenda %}<td>{% if r.addendum_id %}Adicional No. {{ r.addendum.number }}{% else %}Contrato{% endif %}</td>{% endif %}
                 <td>{{ r.payment_method.name }}</td>
                 <td class="text-right">$ {{ r.amount|floatformat:0|intcomma }}</td>
                 <td class="text-right">$ {{ r.surplus|floatformat:0|intcomma }}</td>
@@ -412,12 +459,12 @@
             </tr>
             {% empty %}
             <tr>
-                <td colspan="6" class="text-center">Sin recibos registrados.</td>
+                <td colspan="{% if balance.has_addenda %}7{% else %}6{% endif %}" class="text-center">Sin recibos registrados.</td>
             </tr>
             {% endfor %}
             {% if receipts %}
             <tr class="total-row">
-                <td colspan="3">Total</td>
+                <td colspan="{% if balance.has_addenda %}4{% else %}3{% endif %}">Total</td>
                 <td class="text-right">$ {{ total_paid|floatformat:0|intcomma }}</td>
                 <td class="text-right">$ {{ total_surplus|floatformat:0|intcomma }}</td>
                 <td></td>
@@ -428,7 +475,7 @@
 
     <!-- ═══ SCHEDULE TABLE ═══ -->
     {% if schedule_items %}
-    <div class="section-title"><span class="dot"></span> Cronograma de pagos</div>
+    <div class="section-title"><span class="dot"></span> {% if balance.has_addenda %}Cronograma del contrato{% else %}Cronograma de pagos{% endif %}</div>
     <table>
         <thead>
             <tr>
@@ -467,6 +514,39 @@
     </table>
     {% endif %}
 
+    <!-- ═══ ADDENDA SCHEDULES ═══ -->
+    {% for row in balance.addenda.rows %}
+    <div class="section-title"><span class="dot"></span> Cuotas del adicional No. {{ row.addendum.number }}</div>
+    <table>
+        <thead>
+            <tr>
+                <th>Cuota</th>
+                <th>Fecha</th>
+                <th class="text-right">Valor</th>
+                <th class="text-right">Pagado</th>
+                <th class="text-center">Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in row.schedule_items %}
+            <tr>
+                <td>{{ item.numero_cuota }}</td>
+                <td>{{ item.fecha|date:"d/m/Y" }}</td>
+                <td class="text-right">$ {{ item.valor_total|floatformat:0|intcomma }}</td>
+                <td class="text-right">$ {{ item.paid_capital|floatformat:0|intcomma }}</td>
+                <td class="text-center">
+                    {% if item.is_fully_paid %}
+                    <span class="badge badge-paid">Pagada</span>
+                    {% else %}
+                    <span class="badge badge-pending">Pendiente</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endfor %}
+
     <!-- ═══ APPLICATION DETAIL TABLE ═══ -->
     {% if applications %}
     <div class="section-title"><span class="dot"></span> Detalle de recaudo aplicado</div>
@@ -488,7 +568,7 @@
             <tr>
                 <td>#{{ row.receipt.pk }}</td>
                 <td>{{ row.receipt.date_paid|date:"d/m/Y" }}</td>
-                <td>{{ row.schedule_item.numero_cuota|default:row.schedule_item.n }}</td>
+                <td>{{ row.schedule_item.numero_cuota|default:row.schedule_item.n }}{% if row.schedule_item.addendum_id %} (adicional No. {{ row.schedule_item.addendum.number }}){% endif %}</td>
                 <td>{{ row.schedule_item.fecha|date:"d/m/Y" }}</td>
                 <td class="text-right">$ {{ row.capital|floatformat:0|intcomma }}</td>
                 <td class="text-right">$ {{ row.interes|floatformat:0|intcomma }}</td>

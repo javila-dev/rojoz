@@ -9,6 +9,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from weasyprint import HTML
 
+from finance.balances import sale_balance
 from finance.models import PaymentApplication, PaymentReceipt
 from core.normalization import normalize_document_number
 from sales.models import ContractParty, Sale, SaleDocument
@@ -121,15 +122,16 @@ def payments(request, sale_id):
     plan = getattr(sale, "payment_plan", None)
     schedule_items = []
     if plan:
-        schedule_items = list(plan.schedule_items.order_by("n", "fecha"))
+        schedule_items = list(plan.contract_items().order_by("n", "fecha"))
 
     receipts = PaymentReceipt.objects.filter(sale=sale).select_related(
-        "payment_method", "created_by"
+        "payment_method", "created_by", "addendum"
     )
-    total_paid = receipts.aggregate(t=Sum("amount"))["t"] or Decimal("0")
-    total_surplus = receipts.aggregate(t=Sum("surplus"))["t"] or Decimal("0")
-    final_price = sale.final_price or Decimal("0")
-    pending = max(final_price - total_paid, Decimal("0"))
+    summary = sale_summary(sale)
+    addendum_schedules = [
+        {"addendum": row["addendum"], "items": list(row["addendum"].schedule_items.order_by("n", "fecha"))}
+        for row in summary["addenda"]["rows"]
+    ]
 
     next_n = None
     for item in schedule_items:
@@ -141,12 +143,10 @@ def payments(request, sale_id):
         "sale": sale,
         "plan": plan,
         "schedule_items": schedule_items,
+        "addendum_schedules": addendum_schedules,
         "receipts": receipts,
-        "total_paid": total_paid,
-        "total_surplus": total_surplus,
-        "pending": pending,
-        "final_price": final_price,
         "next_n": next_n,
+        **summary,
     })
 
 
@@ -242,24 +242,27 @@ def account_statement_pdf(request, sale_id):
     payment_plan = getattr(sale, "payment_plan", None)
     parties = sale.parties.all()
 
-    receipts = PaymentReceipt.objects.filter(sale=sale).select_related("payment_method", "created_by")
+    receipts = PaymentReceipt.objects.filter(sale=sale).select_related(
+        "payment_method", "created_by", "addendum"
+    )
     total_paid = receipts.aggregate(t=Sum("amount"))["t"] or Decimal("0")
     total_surplus = receipts.aggregate(t=Sum("surplus"))["t"] or Decimal("0")
     receipt_count = receipts.count()
 
     schedule_items = []
     if payment_plan:
-        schedule_items = payment_plan.schedule_items.order_by("n", "fecha")
+        schedule_items = payment_plan.contract_items().order_by("n", "fecha")
 
     raw_apps = (
         PaymentApplication.objects.filter(receipt__sale=sale)
-        .select_related("receipt", "schedule_item")
+        .select_related("receipt", "schedule_item__addendum")
         .order_by("receipt__date_paid", "schedule_item__n")
     )
     grouped = {}
     total_capital_applied = Decimal("0")
     total_interes_applied = Decimal("0")
     total_mora_applied = Decimal("0")
+    contract_capital_applied = Decimal("0")
     for app in raw_apps:
         key = (app.receipt_id, app.schedule_item_id)
         if key not in grouped:
@@ -273,6 +276,8 @@ def account_statement_pdf(request, sale_id):
         if app.concept == "CAP":
             grouped[key]["capital"] += app.amount
             total_capital_applied += app.amount
+            if app.schedule_item.addendum_id is None:
+                contract_capital_applied += app.amount
         elif app.concept == "INT":
             grouped[key]["interes"] += app.amount
             total_interes_applied += app.amount
@@ -285,7 +290,7 @@ def account_statement_pdf(request, sale_id):
     total_applied = total_capital_applied + total_interes_applied + total_mora_applied
 
     total_capital = payment_plan.price_total if payment_plan else (sale.final_price or Decimal("0"))
-    pending_capital = total_capital - total_capital_applied
+    pending_capital = total_capital - contract_capital_applied
 
     context = {
         "sale": sale,
@@ -303,6 +308,7 @@ def account_statement_pdf(request, sale_id):
         "total_mora_applied": total_mora_applied,
         "total_applied": total_applied,
         "pending_capital": pending_capital,
+        "balance": sale_balance(sale, total_capital, with_schedule=True),
         "today": timezone.now(),
     }
     html_content = render_to_string("finance/account_statement_pdf.html", context)
@@ -334,7 +340,7 @@ def schedule_pdf(request, sale_id):
         "contract": sale,
         "project": sale.project,
         "parties": sale.parties.all(),
-        "schedule_items": payment_plan.schedule_items.all(),
+        "schedule_items": payment_plan.contract_items(),
     }
     html_content = render_to_string("sales/contract_schedule_pdf.html", context)
     buffer = BytesIO()

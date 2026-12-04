@@ -40,6 +40,7 @@
                     </div>
                     {{ form.sale.errors }}
                 </div>
+                {% include "finance/partials/request_destination_field.html" with field=form.addendum sale_input_id="sale-id-page" suffix="page" %}
                 <div>
                     <label class="label"><span class="label-text">Fecha pago reportada</span></label>
                     {{ form.payment_date }}
@@ -96,7 +97,10 @@
         const label = (opt.dataset.label || "").toLowerCase();
         opt.classList.toggle("hidden", q && !label.includes(q));
       });
-      hidden.value = "";
+      if (hidden.value) {
+        hidden.value = "";
+        hidden.dispatchEvent(new Event("change"));
+      }
       showList();
     }
 
@@ -106,6 +110,7 @@
       opt.addEventListener("click", () => {
         input.value = opt.dataset.label || "";
         hidden.value = opt.dataset.id || "";
+        hidden.dispatchEvent(new Event("change"));
         hideList();
       });
     });

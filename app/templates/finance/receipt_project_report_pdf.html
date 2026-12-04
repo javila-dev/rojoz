@@ -47,7 +47,7 @@
             {% for r in receipts %}
             <tr>
                 <td>{{ r.pk }}</td>
-                <td>{{ r.sale.contract_number|default:r.sale.id }}</td>
+                <td>{{ r.sale.contract_number|default:r.sale.id }}{% if r.addendum_id %} · Adic. {{ r.addendum.number }}{% endif %}</td>
                 <td>{{ r.date_paid|date:"Y-m-d" }}</td>
                 <td>{{ r.payment_method.name }}</td>
                 <td class="right">${{ r.amount|floatformat:0|intcomma }}</td>

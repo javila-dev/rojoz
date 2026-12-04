@@ -54,6 +54,15 @@
                     <p>{{ receipt.date_registered|date:"d/m/Y H:i" }}</p>
                 </div>
                 <div>
+                    <span class="text-sm text-gray-500">Destino del pago</span>
+                    {% if receipt.addendum_id %}
+                    <p><a href="{% url 'sales:addendum_detail' receipt.sale_id receipt.addendum_id %}" class="link link-primary">Acta de adicional No. {{ receipt.addendum.number }}</a></p>
+                    <p class="text-xs text-gray-400 mt-1">Solo abona a las cuotas de esa acta. No genera comisión.</p>
+                    {% else %}
+                    <p>Contrato</p>
+                    {% endif %}
+                </div>
+                <div>
                     <span class="text-sm text-gray-500">Forma de pago</span>
                     <p>{{ receipt.payment_method.name }}</p>
                 </div>

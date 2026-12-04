@@ -37,31 +37,14 @@
     </div>
 
     <!-- Resumen financiero -->
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div class="card rounded-xl p-4 text-center">
-            <p class="text-xs text-gray-500 font-medium uppercase tracking-wide">Valor contrato</p>
-            <p class="text-xl font-bold text-gray-900 mt-1">${{ final_price|floatformat:0|intcomma }}</p>
-        </div>
-        <div class="card rounded-xl p-4 text-center border-emerald-200">
-            <p class="text-xs text-emerald-600 font-medium uppercase tracking-wide">Total pagado</p>
-            <p class="text-xl font-bold text-emerald-700 mt-1">${{ total_paid|floatformat:0|intcomma }}</p>
-        </div>
-        <div class="card rounded-xl p-4 text-center border-amber-200">
-            <p class="text-xs text-amber-600 font-medium uppercase tracking-wide">Saldo pendiente</p>
-            <p class="text-xl font-bold text-amber-700 mt-1">${{ pending|floatformat:0|intcomma }}</p>
-        </div>
-        <div class="card rounded-xl p-4 text-center border-blue-200">
-            <p class="text-xs text-blue-600 font-medium uppercase tracking-wide">Saldo a favor</p>
-            <p class="text-xl font-bold text-blue-700 mt-1">${{ total_surplus|floatformat:0|intcomma }}</p>
-        </div>
-    </div>
+    {% include "portal/partials/balance_cards.html" with value_label="Valor contrato" %}
 
     <!-- Cronograma de cuotas -->
     {% if schedule_items %}
     <div class="card bg-white rounded-xl overflow-hidden">
         <div class="px-5 py-4 border-b border-gray-100 flex items-center gap-2">
             <i class="ri-calendar-schedule-line text-rojoz-600"></i>
-            <h2 class="font-bold text-gray-800">Cronograma de cuotas</h2>
+            <h2 class="font-bold text-gray-800">{% if has_addenda %}Cronograma del contrato{% else %}Cronograma de cuotas{% endif %}</h2>
             {% if plan %}
             <span class="text-xs text-gray-400 ml-auto">{{ plan.get_amortization_type_display }}</span>
             {% endif %}
@@ -119,6 +102,52 @@
     </div>
     {% endif %}
 
+    <!-- Cuotas de las actas de adicional -->
+    {% for block in addendum_schedules %}
+    <div class="card bg-white rounded-xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-gray-100">
+            <div class="flex items-center gap-2">
+                <i class="ri-add-box-line text-rojoz-600"></i>
+                <h2 class="font-bold text-gray-800">Adicional No. {{ block.addendum.number }}</h2>
+                <span class="text-xs text-gray-400 ml-auto">Sin interés de financiación</span>
+            </div>
+            <p class="text-xs text-gray-500 mt-1">{{ block.addendum.description }}</p>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="table w-full text-sm">
+                <thead>
+                    <tr>
+                        <th>Cuota</th>
+                        <th>Fecha</th>
+                        <th class="text-right">Valor</th>
+                        <th class="text-right">Saldo</th>
+                        <th class="text-center">Estado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in block.items %}
+                    <tr>
+                        <td class="font-mono text-gray-500">{{ item.numero_cuota }}</td>
+                        <td>{{ item.fecha|date:"d/m/Y" }}</td>
+                        <td class="text-right font-semibold">${{ item.valor_total|floatformat:0|intcomma }}</td>
+                        <td class="text-right text-gray-500">${{ item.saldo|floatformat:0|intcomma }}</td>
+                        <td class="text-center">
+                            {% if item.is_fully_paid %}
+                            <span class="badge badge-sm bg-emerald-100 text-emerald-700 border-0 gap-1">
+                                <i class="ri-check-line"></i> Pagada
+                            </span>
+                            {% else %}
+                            <span class="badge badge-sm bg-gray-100 text-gray-500 border-0">Pendiente</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endfor %}
+
     <!-- Historial de recibos -->
     <div class="card bg-white rounded-xl overflow-hidden">
         <div class="px-5 py-4 border-b border-gray-100 flex items-center gap-2">
@@ -141,7 +170,7 @@
                                 <p class="text-sm font-bold text-gray-800">Recibo #{{ receipt.pk }}</p>
                                 <span class="text-xs text-gray-400">{{ receipt.date_paid|date:"d/m/Y" }}</span>
                             </div>
-                            <p class="text-xs text-gray-500 mt-0.5">{{ receipt.payment_method.name }}</p>
+                            <p class="text-xs text-gray-500 mt-0.5">{{ receipt.payment_method.name }}{% if receipt.addendum_id %} · Adicional No. {{ receipt.addendum.number }}{% endif %}</p>
                             {% if receipt.notes %}
                             <p class="text-xs text-gray-400 mt-1 truncate">{{ receipt.notes }}</p>
                             {% endif %}

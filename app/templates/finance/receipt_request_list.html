@@ -87,7 +87,7 @@
                     <div class="col-span-2 md:col-span-4 min-w-0">
                         <p class="font-semibold text-gray-900 truncate">{{ item.client_name|default:"Sin cliente" }}</p>
                         <p class="text-sm text-gray-500 truncate">
-                            {% if item.sale_id %}Contrato #{{ item.sale.contract_number|default:item.sale_id }}{% else %}Sin contrato{% endif %}{% if item.project_name %} · {{ item.project_name }}{% endif %}
+                            {% if item.sale_id %}Contrato #{{ item.sale.contract_number|default:item.sale_id }}{% else %}Sin contrato{% endif %}{% if item.project_name %} · {{ item.project_name }}{% endif %}{% if item.addendum_id %} · <span class="badge badge-sm badge-outline">Adicional No. {{ item.addendum.number }}</span>{% endif %}
                         </p>
                     </div>
                     <div class="md:col-span-2 md:text-right">
@@ -232,6 +232,7 @@
                     </div>
                     {{ create_form.sale.errors }}
                 </div>
+                {% include "finance/partials/request_destination_field.html" with field=create_form.addendum sale_input_id="sale-id-modal" suffix="modal" %}
                 <div>
                     <label class="label"><span class="label-text">Fecha pago reportada</span></label>
                     {{ create_form.payment_date }}
@@ -297,7 +298,10 @@
         const label = (opt.dataset.label || "").toLowerCase();
         opt.classList.toggle("hidden", q && !label.includes(q));
       });
-      hidden.value = "";
+      if (hidden.value) {
+        hidden.value = "";
+        hidden.dispatchEvent(new Event("change"));
+      }
       showList();
     }
 
@@ -307,6 +311,7 @@
       opt.addEventListener("click", () => {
         input.value = opt.dataset.label || "";
         hidden.value = opt.dataset.id || "";
+        hidden.dispatchEvent(new Event("change"));
         hideList();
       });
     });

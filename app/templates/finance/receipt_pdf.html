@@ -394,11 +394,19 @@
             <div class="value">{{ sale.house_type.name }}</div>
             <div class="sub">$ {{ sale.house_type.base_price|floatformat:0|intcomma }}</div>
         </div>
+        {% if receipt.addendum_id %}
+        <div class="info-card">
+            <div class="label">Abona a: adicional No. {{ receipt.addendum.number }}</div>
+            <div class="value">$ {{ receipt.addendum.total_value|floatformat:0|intcomma }}</div>
+            <div class="sub">{{ receipt.addendum.description|truncatechars:40 }}</div>
+        </div>
+        {% else %}
         <div class="info-card">
             <div class="label">Valor contrato</div>
             <div class="value">$ {{ sale.final_price|floatformat:0|intcomma }}</div>
             <div class="sub">Incluye acabados</div>
         </div>
+        {% endif %}
         <div class="info-card">
             <div class="label">Elaborado por</div>
             <div class="value">{{ receipt.created_by.get_full_name|default:receipt.created_by.username }}</div>

@@ -1,0 +1,36 @@
+{% load humanize %}
+<div>
+    <p class="text-sm text-gray-600">Valor del acta</p>
+    <p class="mt-1 text-3xl font-bold text-gray-900 tabular-nums whitespace-nowrap">$ {{ total|floatformat:0|intcomma }}</p>
+    <p class="mt-1 text-xs text-gray-500">{% if lines %}{{ lines }} línea{{ lines|pluralize }} · {% endif %}Sin interés de financiación</p>
+</div>
+
+<div class="mt-4 border-t border-gray-100 pt-4">
+    {% if installments %}
+    <p class="text-sm font-medium text-gray-800">
+        {% if is_cash %}Un solo pago{% else %}{{ installments|length }} cuotas{% endif %}
+    </p>
+    <ul class="mt-2 max-h-64 overflow-y-auto divide-y divide-gray-100 text-sm pr-1">
+        {% for cuota in installments %}
+        <li class="flex items-baseline justify-between gap-3 py-1.5">
+            <span class="text-gray-600">
+                {% if is_cash %}Pago{% else %}Cuota {{ cuota.numero_cuota }}{% endif %}
+                <span class="text-gray-400">·</span> {{ cuota.fecha|date:"j M Y" }}
+            </span>
+            <span class="font-medium text-gray-900 tabular-nums whitespace-nowrap">$ {{ cuota.valor|floatformat:0|intcomma }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    <p class="mt-3 text-xs text-gray-500">Si se paga tarde, genera mora como las cuotas del contrato.</p>
+    {% elif total and not has_date %}
+    <p class="flex items-start gap-2 text-sm text-gray-600">
+        <i class="ri-calendar-line mt-0.5 text-gray-400" aria-hidden="true"></i>
+        <span>Elige la fecha de pago para ver {% if is_cash %}cuándo se cobra{% else %}las cuotas{% endif %}.</span>
+    </p>
+    {% else %}
+    <p class="flex items-start gap-2 text-sm text-gray-600">
+        <i class="ri-list-check-3 mt-0.5 text-gray-400" aria-hidden="true"></i>
+        <span>Agrega las líneas con su valor y aquí verás el total y las cuotas.</span>
+    </p>
+    {% endif %}
+</div>

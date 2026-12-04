@@ -1,0 +1,42 @@
+{% comment %}
+Destino del pago de una solicitud de recibo: el contrato o una de sus actas de
+adicional firmadas. Solo aparece cuando el contrato elegido tiene actas.
+Parámetros: field (campo addendum del formulario), sale_input_id (input oculto
+con el contrato elegido), suffix (para ids únicos).
+{% endcomment %}
+<div class="md:col-span-2 hidden" id="destination-field-{{ suffix }}">
+    <label class="label" for="addendum-{{ suffix }}"><span class="label-text">Destino del pago</span></label>
+    <select name="addendum" id="addendum-{{ suffix }}" class="select select-bordered w-full">
+        <option value="">Contrato (cuotas del plan de pagos)</option>
+        {% for opt in addendum_choices %}
+        <option value="{{ opt.id }}" data-sale="{{ opt.sale_id }}"{% if field.value|stringformat:'s' == opt.id %} selected{% endif %}>{{ opt.label }}</option>
+        {% endfor %}
+    </select>
+    <p class="text-xs text-gray-500 mt-1">El pago se aplicará solo a las cuotas del destino elegido.</p>
+    {{ field.errors }}
+</div>
+<script>
+  (function () {
+    const saleInput = document.getElementById("{{ sale_input_id }}");
+    const wrapper = document.getElementById("destination-field-{{ suffix }}");
+    const select = document.getElementById("addendum-{{ suffix }}");
+    if (!saleInput || !wrapper || !select) return;
+    const options = Array.from(select.querySelectorAll("option[data-sale]"));
+
+    function sync() {
+      const saleId = saleInput.value;
+      let visible = 0;
+      options.forEach((opt) => {
+        const match = Boolean(saleId) && opt.dataset.sale === saleId;
+        opt.hidden = !match;
+        opt.disabled = !match;
+        if (match) visible += 1;
+        if (!match && opt.selected) select.value = "";
+      });
+      wrapper.classList.toggle("hidden", visible === 0);
+    }
+
+    saleInput.addEventListener("change", sync);
+    sync();
+  })();
+</script>

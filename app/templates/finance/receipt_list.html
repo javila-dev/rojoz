@@ -21,6 +21,53 @@
     </div>
 
     <!-- Resumen de cartera -->
+    {% if balance.has_addenda %}
+    <div class="card bg-white border border-gray-200 shadow-sm">
+        <div class="card-body">
+            <h2 class="card-title text-lg mb-2">Resumen de cartera</h2>
+            <div class="overflow-x-auto">
+                <table class="table table-sm w-full">
+                    <thead>
+                        <tr>
+                            <th></th>
+                            <th class="text-right">Valor</th>
+                            <th class="text-right">Recaudado</th>
+                            <th class="text-right">Capital pendiente</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="font-medium">Contrato</td>
+                            <td class="text-right">${{ balance.contract.value|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ balance.contract.paid|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ balance.contract.pending|floatformat:0|intcomma }}</td>
+                        </tr>
+                        {% for row in balance.addenda.rows %}
+                        <tr>
+                            <td class="font-medium">
+                                <a href="{% url 'sales:addendum_detail' sale.id row.addendum.pk %}" class="link link-hover">Adicional No. {{ row.addendum.number }}</a>
+                                <span class="text-xs text-gray-500 font-normal block">{{ row.addendum.description|truncatechars:60 }}</span>
+                            </td>
+                            <td class="text-right">${{ row.value|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ row.paid|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ row.pending|floatformat:0|intcomma }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr class="text-gray-900">
+                            <td>Total</td>
+                            <td class="text-right">${{ balance.total.value|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ balance.total.paid|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ balance.total.pending|floatformat:0|intcomma }}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <p class="text-xs text-gray-500 mt-2">Saldo a favor acumulado: ${{ total_surplus|floatformat:0|intcomma }}. Lo recaudado incluye mora.</p>
+        </div>
+    </div>
+    {% else %}
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="stat bg-white border border-gray-200 rounded-lg shadow-sm">
             <div class="stat-title">Precio total</div>
@@ -35,6 +82,7 @@
             <div class="stat-value text-lg text-info">${{ total_surplus|floatformat:0|intcomma }}</div>
         </div>
     </div>
+    {% endif %}
 
     <!-- 1. Recibos registrados -->
     <div class="card bg-white border border-gray-200 shadow-sm">
@@ -46,6 +94,7 @@
                         <tr class="sticky top-0 bg-base-100 z-10">
                             <th>#</th>
                             <th>Fecha pago</th>
+                            <th>Destino</th>
                             <th>Forma de pago</th>
                             <th class="text-right">Valor</th>
                             <th class="text-right">Saldo a favor</th>
@@ -59,6 +108,7 @@
                         <tr>
                             <td>{{ r.pk }}</td>
                             <td>{{ r.date_paid|date:"d/m/Y" }}</td>
+                            <td>{% if r.addendum_id %}<span class="badge badge-sm badge-outline">Adicional No. {{ r.addendum.number }}</span>{% else %}Contrato{% endif %}</td>
                             <td>{{ r.payment_method.name }}</td>
                             <td class="text-right font-semibold">${{ r.amount|floatformat:0|intcomma }}</td>
                             <td class="text-right">${{ r.surplus|floatformat:0|intcomma }}</td>
@@ -70,7 +120,7 @@
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="8" class="text-center text-gray-500 py-8">No hay recibos registrados.</td>
+                            <td colspan="9" class="text-center text-gray-500 py-8">No hay recibos registrados.</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -83,7 +133,7 @@
     {% if schedule_items %}
     <div class="card bg-white border border-gray-200 shadow-sm">
         <div class="card-body">
-            <h2 class="card-title text-lg mb-4">Estado del cronograma</h2>
+            <h2 class="card-title text-lg mb-4">{% if balance.has_addenda %}Cronograma del contrato{% else %}Estado del cronograma{% endif %}</h2>
             <div class="overflow-x-auto max-h-96 overflow-y-auto">
                 <table class="table table-zebra table-sm w-full">
                     <thead>
@@ -126,6 +176,51 @@
     </div>
     {% endif %}
 
+    <!-- 2b. Cuotas de las actas de adicional -->
+    {% for row in balance.addenda.rows %}
+    <div class="card bg-white border border-gray-200 shadow-sm">
+        <div class="card-body">
+            <div class="flex items-start justify-between gap-4 mb-4">
+                <div>
+                    <h2 class="card-title text-lg">Cuotas del adicional No. {{ row.addendum.number }}</h2>
+                    <p class="text-sm text-gray-500">{{ row.addendum.description|truncatechars:90 }} · sin interés de financiación</p>
+                </div>
+                <a href="{% url 'finance:receipt_create' sale.id %}?acta={{ row.addendum.pk }}" class="btn btn-sm btn-neutral-elegant shrink-0">Registrar pago</a>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="table table-zebra table-sm w-full">
+                    <thead>
+                        <tr>
+                            <th>Cuota</th>
+                            <th>Fecha</th>
+                            <th class="text-right">Valor</th>
+                            <th class="text-right">Pagado</th>
+                            <th>Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in row.schedule_items %}
+                        <tr>
+                            <td>{{ item.numero_cuota }}</td>
+                            <td>{{ item.fecha|date:"d/m/Y" }}</td>
+                            <td class="text-right font-semibold">${{ item.valor_total|floatformat:0|intcomma }}</td>
+                            <td class="text-right">${{ item.paid_capital|floatformat:0|intcomma }}</td>
+                            <td>
+                                {% if item.is_fully_paid %}
+                                    <span class="badge badge-success badge-sm">Pagada</span>
+                                {% else %}
+                                    <span class="badge badge-warning badge-sm">Pendiente</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+
     <!-- 3. Recaudo aplicado -->
     <div class="card bg-white border border-gray-200 shadow-sm">
         <div class="card-body">
@@ -151,7 +246,10 @@
                                 <a href="{% url 'finance:receipt_detail' row.receipt.pk %}" class="link link-primary">{{ row.receipt.pk }}</a>
                             </td>
                             <td>{{ row.receipt.date_paid|date:"d/m/Y" }}</td>
-                            <td>{{ row.schedule_item.numero_cuota|default:row.schedule_item.n }}</td>
+                            <td>
+                                {{ row.schedule_item.numero_cuota|default:row.schedule_item.n }}
+                                {% if row.schedule_item.addendum_id %}<span class="badge badge-xs badge-outline ml-1">Adicional No. {{ row.schedule_item.addendum.number }}</span>{% endif %}
+                            </td>
                             <td>{{ row.schedule_item.fecha|date:"d/m/Y" }}</td>
                             <td class="text-right">${{ row.capital|floatformat:0|intcomma }}</td>
                             <td class="text-right">${{ row.interes|floatformat:0|intcomma }}</td>

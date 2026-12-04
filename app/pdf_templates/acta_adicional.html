@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+<style>
+@page {
+  size: legal portrait;
+  margin: 1.5cm 1.8cm 1.5cm 1.8cm;
+
+  @bottom-center {
+    content: "Otrosí No. {{ acta.number }} · Contrato {{ venta.prefixed_contract_number|default:venta.contract_number }} · Página " counter(page) " de " counter(pages);
+    font-family: "Inter", Arial, sans-serif;
+    font-size: 8px;
+    color: #999;
+  }
+}
+
+@font-face { font-family: "Inter"; src: url("fonts/Inter_18pt-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter_18pt-Medium.ttf"); font-weight: 500; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter_18pt-SemiBold.ttf"); font-weight: 600; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter_18pt-Bold.ttf"); font-weight: 700; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: "Inter", Arial, Helvetica, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: #1a1a2e;
+}
+
+.header-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.header-table td { vertical-align: middle; border: none; padding: 0; }
+.header-center { width: 80%; }
+.header-logo-right { width: 20%; text-align: right; }
+.header-logo-right img { width: 120px; height: auto; }
+.header-title { font-size: 15px; font-weight: 700; color: #0f2b46; letter-spacing: 0.5px; }
+.header-subtitle { font-size: 12px; font-weight: 500; color: #3a6b8c; margin-top: 2px; }
+.header-ref { font-size: 10px; color: #666; margin-top: 4px; }
+.header-divider { border: none; border-top: 2.5px solid #0f2b46; margin: 10px 0 6px 0; }
+.header-divider-accent { border: none; border-top: 1px solid #c8a45a; margin: 0 0 18px 0; }
+
+.doc-body { text-align: justify; }
+.doc-body p { margin-bottom: 8px; }
+.section-title { font-weight: 700; color: #0f2b46; text-transform: uppercase; }
+.party-highlight { font-weight: 700; color: #0f2b46; }
+.field-label { font-weight: 600; color: #3a6b8c; }
+
+.info-box {
+  background: #f4f7fa;
+  border-left: 3px solid #c8a45a;
+  padding: 10px 14px;
+  margin: 10px 0;
+}
+
+.data-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px 0; table-layout: fixed; }
+.data-table th {
+  background: #0f2b46;
+  color: #fff;
+  font-weight: 600;
+  font-size: 9.5px;
+  text-align: left;
+  padding: 5px 6px;
+}
+.data-table td { border-bottom: 1px solid #e3e8ee; padding: 5px 6px; font-size: 10px; vertical-align: top; }
+.data-table .num { text-align: right; }
+.data-table tfoot td { font-weight: 700; color: #0f2b46; border-top: 1.5px solid #0f2b46; border-bottom: none; }
+
+/* La última cláusula, el cierre y todas las firmas van juntos: las firmas
+   nunca quedan solas en una página. */
+.closing { page-break-inside: avoid; }
+.considerations { margin: 0 0 8px 18px; }
+.considerations li { margin-bottom: 4px; padding-left: 2px; }
+.signatures-section { margin-top: 34px; }
+.sig-block {
+  display: inline-block;
+  width: 48%;
+  text-align: center;
+  vertical-align: top;
+  margin-bottom: 20px;
+  padding: 0 10px;
+}
+.sig-line { border-top: 1.5px solid #1a1a2e; margin: 50px auto 0 auto; width: 85%; padding-top: 6px; font-size: 10px; }
+.sig-role { font-weight: 600; color: #0f2b46; font-size: 10px; margin-top: 2px; }
+</style>
+</head>
+<body>
+{% load humanize %}
+
+<table class="header-table">
+  <tbody>
+    <tr>
+      <td class="header-center">
+        <div class="header-title">OTROSÍ No. {{ acta.number }} AL CONTRATO DE CONSTRUCCIÓN No. {{ venta.prefixed_contract_number|default:venta.contract_number }}</div>
+        <div class="header-subtitle">Obras y acabados adicionales</div>
+        <div class="header-ref">{{ proyecto.name }}{% if proyecto.city %} · {{ proyecto.city }}{% endif %} · Ref. {{ acta.code }}</div>
+      </td>
+      <td class="header-logo-right">
+        <img src="https://s3.2asoft.tech/construccion-media-public/document_assets/logo_rojoz.png" alt="Constructora Rojoz"/>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<hr class="header-divider"/>
+<hr class="header-divider-accent"/>
+
+<div class="doc-body">
+
+<div class="info-box">
+  <span class="field-label">Lugar y fecha:</span> Medellín, {{ acta.date|date:"j" }} de {{ acta.date|date:"F"|lower }} de {{ acta.date|date:"Y" }}<br/>
+  <span class="field-label">Contrato:</span> No. {{ venta.prefixed_contract_number|default:venta.contract_number }}{% if venta.house_type %} · Vivienda tipo {{ venta.house_type.name }}{% endif %}<br/>
+  <span class="field-label">Inmueble:</span> {{ venta.lot_metadata.id_inmueble|default:"—" }}{% if venta.lot_metadata.manzana or venta.lot_metadata.lote %} · Manzana {{ venta.lot_metadata.manzana|default:"—" }}, lote {{ venta.lot_metadata.lote|default:"—" }}{% endif %}<br/>
+  <span class="field-label">Valor del otrosí:</span> <b>${{ acta.total_value|floatformat:0|intcomma }}</b>
+</div>
+
+<p>Entre los suscritos, <span class="party-highlight">CONSTRUCTORA ROJOZ S.A.S.</span>, con NIT <b>900.396.340-3</b>, representada legalmente por <span class="party-highlight">EDGAR ROBERT GALEANO ARANGO</span>, identificado con cédula de ciudadanía No. <b>71.335.951</b>, quien en adelante se denomina <span class="party-highlight">EL CONTRATISTA</span>, y {% for cliente in clientes %}{% if not forloop.first %}{% if forloop.last %} y {% else %}, {% endif %}{% endif %}<span class="party-highlight">{{ cliente.full_name }}</span>, identificado(a) con documento No. <b>{{ cliente.document_number }}</b>{% endfor %}, quien(es) en adelante se denomina(n) <span class="party-highlight">EL CONTRATANTE</span>, hemos acordado suscribir el presente otrosí, previas las siguientes <span class="section-title">consideraciones</span>:</p>
+<ol class="considerations">
+  <li>Que entre las partes se celebró el contrato de construcción a todo costo No. <b>{{ venta.prefixed_contract_number|default:venta.contract_number }}</b>, cuyo objeto es la construcción de una vivienda{% if venta.house_type %} tipo <b>{{ venta.house_type.name }}</b>{% endif %} en el inmueble <b>{{ venta.lot_metadata.id_inmueble|default:"___" }}</b>{% if venta.lot_metadata.manzana or venta.lot_metadata.lote %} (manzana {{ venta.lot_metadata.manzana|default:"—" }}, lote {{ venta.lot_metadata.lote|default:"—" }}){% endif %}, del proyecto <b>{{ proyecto.name }}</b>{% if venta.final_price %}, por un valor de <b>${{ venta.final_price|floatformat:0|intcomma }}</b>{% endif %}.</li>
+  <li>Que EL CONTRATANTE solicitó a EL CONTRATISTA la ejecución de obras y/o acabados adicionales que no están incluidos en el contrato ni en su Anexo No. 1 de especificaciones.</li>
+  <li>Que la cláusula DÉCIMA OCTAVA (Modificaciones) del contrato establece que toda modificación debe hacerse por escrito, con la firma de las dos partes, se denomina otrosí e indica el valor adicional y su forma de pago.</li>
+  {% if acta.number > 1 %}<li>Que este es el otrosí No. {{ acta.number }} al contrato; los otrosíes suscritos antes conservan su vigencia y no se modifican con este documento.</li>{% endif %}
+</ol>
+
+<p>Con fundamento en lo anterior, las partes acuerdan las siguientes cláusulas:</p>
+
+<p><span class="section-title">Primera — Objeto.</span> EL CONTRATISTA se obliga a ejecutar, además de lo pactado en el contrato, las siguientes obras y/o acabados adicionales:</p>
+
+{% if acta.description %}<p>{{ acta.description|linebreaksbr }}</p>{% endif %}
+
+<table class="data-table">
+  <thead>
+    <tr>
+      <th style="width:46%">Descripción</th>
+      <th style="width:12%" class="num">Cantidad</th>
+      <th style="width:10%">Unidad</th>
+      <th style="width:16%" class="num">Valor unitario</th>
+      <th style="width:16%" class="num">Total</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in items %}
+    <tr>
+      <td>{{ item.description }}</td>
+      <td class="num">{{ item.quantity|floatformat:"-2" }}</td>
+      <td>{{ item.unit|default:"—" }}</td>
+      <td class="num">${{ item.unit_price|floatformat:0|intcomma }}</td>
+      <td class="num">${{ item.total|floatformat:0|intcomma }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr>
+      <td colspan="4" class="num">Valor total del adicional</td>
+      <td class="num">${{ acta.total_value|floatformat:0|intcomma }}</td>
+    </tr>
+  </tfoot>
+</table>
+
+<p><span class="section-title">Segunda — Valor.</span> El valor de los adicionales descritos es de <b>${{ acta.total_value|floatformat:0|intcomma }}</b> (pesos colombianos). Este valor es independiente del valor del contrato y se suma a las obligaciones a cargo de EL CONTRATANTE.</p>
+
+<p><span class="section-title">Tercera — Forma de pago.</span>
+{% if es_contado %}
+EL CONTRATANTE pagará el valor total en un solo pago, sin intereses de financiación, a más tardar el <b>{{ cuotas.0.fecha|date:"j" }} de {{ cuotas.0.fecha|date:"F"|lower }} de {{ cuotas.0.fecha|date:"Y" }}</b>.
+{% else %}
+EL CONTRATANTE pagará el valor total en <b>{{ cuotas|length }}</b> cuotas, sin intereses de financiación, en las siguientes fechas y por los siguientes valores:
+{% endif %}</p>
+
+{% if not es_contado %}
+<table class="data-table">
+  <thead>
+    <tr>
+      <th style="width:20%">Cuota</th>
+      <th style="width:30%">Fecha de pago</th>
+      <th style="width:25%" class="num">Valor</th>
+      <th style="width:25%" class="num">Saldo</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for cuota in cuotas %}
+    <tr>
+      <td>{{ cuota.numero_cuota }}</td>
+      <td>{{ cuota.fecha|date:"d/m/Y" }}</td>
+      <td class="num">${{ cuota.valor|floatformat:0|intcomma }}</td>
+      <td class="num">${{ cuota.saldo|floatformat:0|intcomma }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<p><span class="section-title">Cuarta — Mora.</span> El retardo en el pago de cualquiera de las sumas aquí pactadas causará intereses moratorios en las mismas condiciones previstas en el contrato para las cuotas en mora, desde el día siguiente a su vencimiento y hasta la fecha de pago.</p>
+
+<p><span class="section-title">Quinta — Imputación de pagos.</span> Los pagos que EL CONTRATANTE realice con destino a este otrosí se aplicarán exclusivamente a las obligaciones derivadas de él, primero a los intereses de mora y luego al capital, y no se imputarán a las cuotas del contrato.</p>
+
+
+
+<div class="closing">
+<p><span class="section-title">Sexta — Vigencia del contrato.</span> El presente otrosí hace parte integral del contrato de construcción No. <b>{{ venta.prefixed_contract_number|default:venta.contract_number }}</b>. En lo no modificado expresamente por él, las cláusulas del contrato continúan vigentes y sin cambios.</p>
+
+<p>En constancia, se firma en la ciudad de Medellín, a los {{ acta.date|date:"j" }} días del mes de {{ acta.date|date:"F"|lower }} de {{ acta.date|date:"Y" }}.</p>
+
+<div class="signatures-section">
+  <div class="sig-block">
+    <div class="sig-line">
+      EDGAR ROBERT GALEANO ARANGO<br/>
+      C.C. 71.335.951<br/>
+      Rep. Legal — CONSTRUCTORA ROJOZ S.A.S.<br/>
+      NIT 900.396.340-3
+      <div class="sig-role">EL CONTRATISTA</div>
+    </div>
+  </div>
+  {% for cliente in clientes %}
+  <div class="sig-block">
+    <div class="sig-line">
+      {{ cliente.full_name }}<br/>
+      C.C. {{ cliente.document_number }}
+      <div class="sig-role">EL CONTRATANTE</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+</div>
+
+</div>
+</body>
+</html>

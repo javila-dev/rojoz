@@ -14,7 +14,14 @@ from .models import (
     PaymentReceipt,
     TreasuryReceiptRequestState,
 )
-from sales.models import Sale
+from sales.models import Sale, SaleAddendum
+
+CONTRACT_DESTINATION_LABEL = "Contrato (cuotas del plan de pagos)"
+
+
+def signed_addenda(sale):
+    """Actas firmadas de la venta: las únicas que pueden recibir pagos."""
+    return SaleAddendum.objects.filter(sale=sale, status=SaleAddendum.Status.SIGNED).order_by("number")
 
 
 class AdvisorCreateForm(forms.ModelForm):
@@ -205,21 +212,36 @@ class PaymentReceiptForm(forms.ModelForm):
 
     class Meta:
         model = PaymentReceipt
-        fields = ["amount", "date_paid", "payment_method", "evidence", "notes"]
+        fields = ["addendum", "amount", "date_paid", "payment_method", "evidence", "notes"]
+        labels = {"addendum": "Destino del pago"}
         widgets = {
+            "addendum": forms.Select(attrs={"class": "select select-bordered w-full"}),
             "date_paid": forms.DateInput(attrs={"class": "input input-bordered w-full", "type": "date"}),
             "payment_method": forms.Select(attrs={"class": "select select-bordered w-full"}),
             "evidence": forms.ClearableFileInput(attrs={"class": "file-input file-input-bordered w-full", "accept": ".pdf"}),
             "notes": forms.Textarea(attrs={"class": "textarea textarea-bordered w-full", "rows": 3}),
         }
 
-    def __init__(self, *args, project=None, **kwargs):
+    def __init__(self, *args, project=None, sale=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["evidence"].required = True
+        if sale is not None and project is None:
+            project = sale.project
         if project:
             self.fields["payment_method"].queryset = PaymentMethod.objects.filter(
                 project=project, is_active=True
             )
+        # Destino: el contrato o una de sus actas de adicional firmadas. Si la
+        # venta no tiene actas firmadas el campo sobra y el pago va al contrato.
+        addenda = signed_addenda(sale) if sale is not None else SaleAddendum.objects.none()
+        if addenda.exists():
+            field = self.fields["addendum"]
+            field.queryset = addenda
+            field.required = False
+            field.empty_label = CONTRACT_DESTINATION_LABEL
+            field.label_from_instance = lambda addendum: addendum.destination_label
+        else:
+            del self.fields["addendum"]
 
     def clean_amount(self):
         raw = self.cleaned_data["amount"]
@@ -284,10 +306,19 @@ class TreasuryReceiptRequestForm(forms.ModelForm):
         widget=forms.Select(attrs={"class": "select select-bordered w-full"}),
     )
 
+    addendum = forms.ModelChoiceField(
+        label="Destino del pago",
+        queryset=SaleAddendum.objects.filter(status=SaleAddendum.Status.SIGNED),
+        required=False,
+        empty_label=CONTRACT_DESTINATION_LABEL,
+        widget=forms.Select(attrs={"class": "select select-bordered w-full"}),
+    )
+
     class Meta:
         model = TreasuryReceiptRequestState
         fields = [
             "sale",
+            "addendum",
             "amount_reported",
             "payment_date",
             "support_evidence",
@@ -321,3 +352,20 @@ class TreasuryReceiptRequestForm(forms.ModelForm):
         if not file_obj.name.lower().endswith(".pdf"):
             raise forms.ValidationError("Solo se permiten archivos PDF.")
         return file_obj
+
+    def clean(self):
+        cleaned = super().clean()
+        sale, addendum = cleaned.get("sale"), cleaned.get("addendum")
+        if sale and addendum and addendum.sale_id != sale.pk:
+            self.add_error("addendum", "El acta no pertenece al contrato elegido.")
+        return cleaned
+
+    def addendum_choices(self):
+        """Actas firmadas de los contratos del selector, para filtrarlas en pantalla."""
+        addenda = self.fields["addendum"].queryset.filter(
+            sale__in=self.fields["sale"].queryset
+        ).order_by("number")
+        return [
+            {"id": str(a.pk), "sale_id": str(a.sale_id), "label": a.destination_label}
+            for a in addenda
+        ]

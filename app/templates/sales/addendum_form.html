@@ -1,0 +1,296 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}{% if is_new %}Nueva acta de adicional{% else %}Editar acta No. {{ addendum.number }}{% endif %} · Contrato {{ contract.prefixed_contract_number|default:contract.contract_number }}{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.6.0/fonts/remixicon.css">
+{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1">
+            <p class="text-sm text-gray-500">
+                <a href="{% url 'sales:contract_detail' contract.id %}" class="link link-hover">Contrato {{ contract.prefixed_contract_number|default:contract.contract_number }}</a>
+                · {{ contract.project.name }}
+            </p>
+            <h1 class="text-2xl lg:text-3xl font-bold text-gray-900">
+                {% if is_new %}Nueva acta de adicional{% else %}Editar acta de adicional No. {{ addendum.number }}{% endif %}
+            </h1>
+            <p class="text-sm text-gray-600 max-w-2xl">Describe la obra extra, agrega lo que se va a instalar con su valor y define cómo lo paga el cliente. Se guarda como borrador: no cobra nada hasta que el cliente la firme.</p>
+        </div>
+        <a href="{% if is_new %}{% url 'sales:contract_detail' contract.id %}{% else %}{% url 'sales:addendum_detail' contract.id addendum.id %}{% endif %}" class="btn btn-neutral-elegant btn-sm sm:btn-md">Cancelar</a>
+    </div>
+
+    {% include "sales/partials/messages.html" %}
+
+    {% if has_errors %}
+    <div role="alert" class="alert alert-error" id="form-errors" tabindex="-1">
+        <i class="ri-error-warning-line text-lg" aria-hidden="true"></i>
+        <div>
+            <p class="font-medium">No se pudo guardar el acta.</p>
+            <p class="text-sm">
+                {% if formset.non_form_errors %}{{ formset.non_form_errors|join:" " }}{% elif form.non_field_errors %}{{ form.non_field_errors|join:" " }}{% else %}Revisa los campos marcados en rojo.{% endif %}
+            </p>
+        </div>
+    </div>
+    {% endif %}
+
+    <form method="post" id="addendum-form" class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start" novalidate>
+        {% csrf_token %}
+        {{ formset.management_form }}
+
+        <div class="lg:col-span-2 space-y-6">
+            <section class="card bg-white border border-gray-200 shadow-sm" aria-labelledby="section-what">
+                <div class="card-body space-y-4">
+                    <h2 id="section-what" class="card-title flex items-center gap-2">
+                        <i class="ri-hammer-line text-gray-500" aria-hidden="true"></i>
+                        Qué se contrata
+                    </h2>
+                    <label class="form-control" for="{{ form.description.id_for_label }}">
+                        <span class="label-text font-medium mb-1">Descripción general</span>
+                        {{ form.description }}
+                        <span class="text-xs text-gray-500 mt-1">Aparece en el acta que firma el cliente. Puedes dejarla corta si las líneas ya lo explican.</span>
+                        {% for error in form.description.errors %}<span class="text-xs text-error mt-1">{{ error }}</span>{% endfor %}
+                    </label>
+                    <label class="form-control max-w-xs" for="{{ form.date.id_for_label }}">
+                        <span class="label-text font-medium mb-1">{{ form.date.label }}</span>
+                        {{ form.date }}
+                        {% for error in form.date.errors %}<span class="text-xs text-error mt-1">{{ error }}</span>{% endfor %}
+                    </label>
+                </div>
+            </section>
+
+            <section class="card bg-white border border-gray-200 shadow-sm" aria-labelledby="section-items">
+                <div class="card-body space-y-4">
+                    <div>
+                        <h2 id="section-items" class="card-title flex items-center gap-2">
+                            <i class="ri-list-check-3 text-gray-500" aria-hidden="true"></i>
+                            Líneas del acta
+                        </h2>
+                        <p class="mt-1 text-sm text-gray-600">Escoge un acabado del catálogo y se llenan solos la descripción, la unidad y el precio. Si no está en el catálogo, escríbelo a mano.</p>
+                    </div>
+                    <div id="items-body" class="space-y-3">
+                        {% for item_form in formset %}
+                        {% include "sales/partials/addendum_item_row.html" with item_form=item_form %}
+                        {% endfor %}
+                    </div>
+                    <p id="items-empty" class="hidden rounded-xl border border-dashed border-gray-300 p-4 text-center text-sm text-gray-500">No hay líneas. Agrega al menos una para poder guardar el acta.</p>
+                    <button type="button" class="btn btn-neutral-elegant w-full border-dashed" id="add-item">
+                        <i class="ri-add-line" aria-hidden="true"></i> Agregar otra línea
+                    </button>
+                </div>
+            </section>
+
+            <section class="card bg-white border border-gray-200 shadow-sm" aria-labelledby="section-payment">
+                <div class="card-body space-y-4">
+                    <h2 id="section-payment" class="card-title flex items-center gap-2">
+                        <i class="ri-calendar-schedule-line text-gray-500" aria-hidden="true"></i>
+                        Forma de pago
+                    </h2>
+                    <fieldset>
+                        <legend class="sr-only">{{ form.payment_mode.label }}</legend>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {% for value, label in form.fields.payment_mode.choices %}{% if value %}
+                            <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-4 transition-colors hover:border-gray-300 has-[:checked]:border-rojoz-600 has-[:checked]:bg-rojoz-50/60 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-rojoz-500">
+                                <input type="radio" name="{{ form.payment_mode.html_name }}" value="{{ value }}" class="radio radio-sm mt-0.5 checked:bg-rojoz-600 checked:border-rojoz-600" data-payment-mode{% if form.payment_mode.value == value %} checked{% endif %}>
+                                <span>
+                                    <span class="block font-medium text-gray-900">{% if value == 'CASH' %}De contado{% else %}En cuotas{% endif %}</span>
+                                    <span class="block text-sm text-gray-600">{% if value == 'CASH' %}Un solo pago en una fecha.{% else %}Se divide en partes iguales, sin interés.{% endif %}</span>
+                                </span>
+                            </label>
+                            {% endif %}{% endfor %}
+                        </div>
+                    </fieldset>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <label class="form-control" for="{{ form.first_due_date.id_for_label }}">
+                            <span class="label-text font-medium mb-1">
+                                <span data-cash-only>Fecha de pago</span>
+                                <span data-installments-only>Fecha de la primera cuota</span>
+                            </span>
+                            {{ form.first_due_date }}
+                            {% for error in form.first_due_date.errors %}<span class="text-xs text-error mt-1">{{ error }}</span>{% endfor %}
+                        </label>
+                        <label class="form-control" for="{{ form.installments_count.id_for_label }}" data-installments-only>
+                            <span class="label-text font-medium mb-1">{{ form.installments_count.label }}</span>
+                            {{ form.installments_count }}
+                            {% for error in form.installments_count.errors %}<span class="text-xs text-error mt-1">{{ error }}</span>{% endfor %}
+                        </label>
+                        <label class="form-control" for="{{ form.periodicity.id_for_label }}" data-installments-only>
+                            <span class="label-text font-medium mb-1">Cada cuánto</span>
+                            {{ form.periodicity }}
+                        </label>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <aside class="lg:sticky lg:top-6 space-y-4" aria-label="Resumen del acta">
+            <div class="card bg-white border border-gray-200 shadow-sm">
+                <div class="card-body gap-0 p-5">
+                    <div class="flex items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                        <div class="min-w-0">
+                            <p class="font-semibold text-gray-900">Acta No. {{ number }}</p>
+                            <p class="text-xs text-gray-500 truncate">
+                                Contrato {{ contract.prefixed_contract_number|default:contract.contract_number }}{% if contract.house_type %} · {{ contract.house_type.name }}{% endif %}
+                            </p>
+                            {% if parties %}
+                            <p class="text-xs text-gray-500 truncate">{% for party in parties %}{{ party.full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+                            {% endif %}
+                        </div>
+                        <span class="badge badge-warning badge-sm shrink-0">Borrador</span>
+                    </div>
+                    <div
+                        id="addendum-preview"
+                        class="pt-4"
+                        hx-post="{% url 'sales:addendum_preview' contract.id %}"
+                        hx-trigger="load, change from:#addendum-form, input changed delay:400ms from:#addendum-form, items-changed from:body"
+                        hx-swap="innerHTML"
+                        aria-live="polite"
+                    >
+                        <p class="text-sm text-gray-500">Calculando…</p>
+                    </div>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary w-full">
+                <i class="ri-save-3-line" aria-hidden="true"></i>
+                {% if is_new %}Guardar borrador{% else %}Guardar cambios{% endif %}
+            </button>
+            <p class="text-xs text-gray-500 leading-relaxed">Después podrás descargar el acta en PDF para que el cliente la firme. Las cuotas se crean cuando registres la firma.</p>
+        </aside>
+    </form>
+</div>
+
+<template id="item-row-template">
+    {% include "sales/partials/addendum_item_row.html" with item_form=formset.empty_form %}
+</template>
+<datalist id="addendum-units">
+    <option value="und"></option>
+    <option value="m²"></option>
+    <option value="ml"></option>
+    <option value="m³"></option>
+    <option value="global"></option>
+</datalist>
+{{ finish_catalog|json_script:"finish-catalog" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+    const form = document.getElementById('addendum-form');
+    const body = document.getElementById('items-body');
+    const empty = document.getElementById('items-empty');
+    const totalInput = document.getElementById('id_items-TOTAL_FORMS');
+    const template = document.getElementById('item-row-template');
+    const catalog = JSON.parse(document.getElementById('finish-catalog').textContent || '{}');
+    const modeInputs = Array.from(form.querySelectorAll('[data-payment-mode]'));
+    const countInput = document.getElementById('id_installments_count');
+    const money = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+
+    function notify() {
+        document.body.dispatchEvent(new Event('items-changed'));
+    }
+
+    function visibleRows() {
+        return Array.from(body.querySelectorAll('[data-item-row]')).filter((row) => !row.classList.contains('hidden'));
+    }
+
+    function number(input) {
+        const value = parseFloat(input && input.value);
+        return Number.isFinite(value) ? value : 0;
+    }
+
+    function updateRow(row) {
+        const total = number(row.querySelector('[data-addendum-quantity]')) * number(row.querySelector('[data-addendum-price]'));
+        row.querySelector('[data-item-total]').textContent = '$ ' + money.format(Math.round(total));
+    }
+
+    function refreshRows() {
+        const rows = visibleRows();
+        rows.forEach((row, index) => {
+            row.querySelector('[data-item-number]').textContent = String(index + 1);
+            updateRow(row);
+        });
+        empty.classList.toggle('hidden', rows.length > 0);
+    }
+
+    function addRow() {
+        const index = parseInt(totalInput.value, 10);
+        const html = template.innerHTML.replace(/__prefix__/g, String(index));
+        body.insertAdjacentHTML('beforeend', html);
+        totalInput.value = index + 1;
+        const row = body.lastElementChild;
+        refreshRows();
+        const finish = row.querySelector('[data-addendum-finish]');
+        if (finish) finish.focus();
+        notify();
+    }
+
+    function currentMode() {
+        const checked = modeInputs.find((input) => input.checked);
+        return checked ? checked.value : 'CASH';
+    }
+
+    function syncMode() {
+        const installments = currentMode() === 'INSTALLMENTS';
+        form.querySelectorAll('[data-installments-only]').forEach((el) => el.classList.toggle('hidden', !installments));
+        form.querySelectorAll('[data-cash-only]').forEach((el) => el.classList.toggle('hidden', installments));
+        // En cuotas el mínimo es 2: no dejar el 1 de contado para que no falle al guardar.
+        if (installments && countInput && number(countInput) < 2) countInput.value = 2;
+    }
+
+    document.getElementById('add-item').addEventListener('click', addRow);
+
+    body.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-remove-item]');
+        if (!button) return;
+        const row = button.closest('[data-item-row]');
+        const deleteBox = row.querySelector('input[type="checkbox"][name$="-DELETE"]');
+        if (deleteBox) deleteBox.checked = true;
+        row.classList.add('hidden');
+        refreshRows();
+        notify();
+    });
+
+    body.addEventListener('change', function (event) {
+        const select = event.target.closest('[data-addendum-finish]');
+        if (!select) return;
+        const option = catalog[select.value];
+        if (!option) return;
+        const row = select.closest('[data-item-row]');
+        row.querySelector('[data-addendum-description]').value = option.name;
+        row.querySelector('[data-addendum-price]').value = option.price;
+        row.querySelector('[data-addendum-unit]').value = option.unit;
+        updateRow(row);
+        const quantity = row.querySelector('[data-addendum-quantity]');
+        if (quantity) quantity.select();
+    });
+
+    body.addEventListener('input', function (event) {
+        const row = event.target.closest('[data-item-row]');
+        if (row) updateRow(row);
+    });
+
+    // Enter dentro de una línea no envía el formulario: en la última línea agrega otra.
+    body.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return;
+        event.preventDefault();
+        const rows = visibleRows();
+        if (event.target.closest('[data-item-row]') === rows[rows.length - 1]) addRow();
+    });
+
+    modeInputs.forEach((input) => input.addEventListener('change', syncMode));
+    syncMode();
+    if (!visibleRows().length) addRow();
+    refreshRows();
+
+    const errors = document.getElementById('form-errors');
+    if (errors) {
+        const firstInvalid = form.querySelector('.text-error');
+        (firstInvalid ? firstInvalid.closest('label, [data-item-row]') : errors).scrollIntoView({ block: 'center' });
+    }
+})();
+</script>
+{% endblock %}

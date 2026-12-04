@@ -231,9 +231,148 @@ class PaymentPlan(models.Model):
     def __str__(self):
         return f"Plan de pago {self.sale_id}"
 
+    def contract_items(self):
+        """Cuotas del contrato original (sin las de actas de adicional)."""
+        return self.schedule_items.filter(addendum__isnull=True)
+
+    def addendum_items(self):
+        """Cuotas generadas por actas de adicional firmadas."""
+        return self.schedule_items.filter(addendum__isnull=False)
+
+
+class SaleAddendum(models.Model):
+    """Acta de adicional: obra o acabado contratado después de firmar el contrato.
+
+    Mientras está en borrador no genera obligación. Al firmarse se crean sus
+    cuotas en el cronograma de la venta (concepto AD, sin interés, con mora).
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Borrador"
+        SIGNED = "SIGNED", "Firmada"
+        ANNULLED = "ANNULLED", "Anulada"
+
+    class PaymentMode(models.TextChoices):
+        CASH = "CASH", "Contado"
+        INSTALLMENTS = "INSTALLMENTS", "Cuotas"
+
+    sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name="addenda")
+    number = models.PositiveIntegerField("Número de acta")
+    date = models.DateField("Fecha del acta")
+    description = models.TextField("Descripción", blank=True)
+    total_value = models.DecimalField("Valor total", max_digits=14, decimal_places=2, default=0)
+
+    payment_mode = models.CharField(
+        "Forma de pago", max_length=20, choices=PaymentMode.choices, default=PaymentMode.CASH
+    )
+    installments_count = models.PositiveIntegerField("Número de cuotas", default=1)
+    first_due_date = models.DateField("Fecha primera cuota", blank=True, null=True)
+    periodicity = models.CharField(
+        "Periodicidad",
+        max_length=20,
+        choices=PaymentPlan.Periodicity.choices,
+        default=PaymentPlan.Periodicity.MONTHLY,
+    )
+
+    status = models.CharField("Estado", max_length=20, choices=Status.choices, default=Status.DRAFT)
+    signed_document = models.FileField(
+        "Acta firmada (PDF)",
+        upload_to="addenda/",
+        storage=PrivateMediaStorage(),
+        blank=True,
+    )
+    signed_at = models.DateTimeField("Fecha de firma", blank=True, null=True)
+    annulled_at = models.DateTimeField("Fecha de anulación", blank=True, null=True)
+    annulment_reason = models.CharField("Motivo de anulación", max_length=255, blank=True)
+
+    created_by = models.ForeignKey(
+        "users.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_sale_addenda",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Acta de adicional"
+        verbose_name_plural = "Actas de adicional"
+        ordering = ["sale", "number"]
+        constraints = [
+            models.UniqueConstraint(fields=["sale", "number"], name="unique_addendum_number_per_sale"),
+        ]
+
+    def __str__(self):
+        return f"Adicional No. {self.number} – {self.sale.prefixed_contract_number or self.sale_id}"
+
+    @property
+    def code(self):
+        contract = self.sale.prefixed_contract_number or str(self.sale_id)
+        return f"{contract}-A{self.number}"
+
+    @property
+    def destination_label(self):
+        """Texto corto para elegir el acta como destino de un pago."""
+        description = (self.description or "").strip()
+        if len(description) > 50:
+            description = description[:49].rstrip() + "…"
+        label = f"Acta de adicional No. {self.number}"
+        return f"{label} · {description}" if description else label
+
+    def items_total(self):
+        return sum((item.total for item in self.items.all()), Decimal("0"))
+
+    def save(self, *args, **kwargs):
+        if not self.number:
+            last = (
+                SaleAddendum.objects.filter(sale_id=self.sale_id)
+                .aggregate(m=models.Max("number"))["m"]
+                or 0
+            )
+            self.number = last + 1
+        super().save(*args, **kwargs)
+
+
+class SaleAddendumItem(models.Model):
+    addendum = models.ForeignKey(SaleAddendum, on_delete=models.CASCADE, related_name="items")
+    finish = models.ForeignKey(
+        "inventory.FinishOption",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="addendum_items",
+        verbose_name="Acabado del catálogo",
+    )
+    description = models.CharField("Descripción", max_length=255)
+    quantity = models.DecimalField("Cantidad", max_digits=10, decimal_places=2, default=1)
+    unit = models.CharField("Unidad", max_length=30, blank=True)
+    unit_price = models.DecimalField("Valor unitario", max_digits=14, decimal_places=2)
+    position = models.PositiveIntegerField("Orden", default=0)
+
+    class Meta:
+        verbose_name = "Ítem de acta de adicional"
+        verbose_name_plural = "Ítems de acta de adicional"
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.description
+
+    @property
+    def total(self):
+        return ((self.quantity or Decimal("0")) * (self.unit_price or Decimal("0"))).quantize(Decimal("0.01"))
+
 
 class PaymentSchedule(models.Model):
     payment_plan = models.ForeignKey(PaymentPlan, on_delete=models.CASCADE, related_name="schedule_items")
+    addendum = models.ForeignKey(
+        SaleAddendum,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="schedule_items",
+        verbose_name="Acta de adicional",
+    )
     n = models.PositiveIntegerField("Orden")
     numero_cuota = models.PositiveIntegerField("Número de cuota", blank=True, null=True)
     fecha = models.DateField("Fecha")

@@ -46,7 +46,8 @@
                     </div>
                     <div class="text-right flex-shrink-0">
                         <p class="text-xs text-gray-400 uppercase tracking-wide">Valor</p>
-                        <p class="text-lg font-bold text-gray-900">${{ row.sale.final_price|floatformat:0|intcomma }}</p>
+                        <p class="text-lg font-bold text-gray-900">${{ row.totals.value|floatformat:0|intcomma }}</p>
+                        {% if row.has_addenda %}<p class="text-xs text-gray-400">Incluye adicionales</p>{% endif %}
                     </div>
                 </div>
 
@@ -65,17 +66,17 @@
                 <div class="grid grid-cols-3 gap-3 mb-4">
                     <div class="bg-emerald-50 rounded-lg p-3 text-center">
                         <p class="text-xs text-emerald-600 font-medium">Pagado</p>
-                        <p class="text-sm font-bold text-emerald-800">${{ row.total_paid|floatformat:0|intcomma }}</p>
+                        <p class="text-sm font-bold text-emerald-800">${{ row.totals.paid|floatformat:0|intcomma }}</p>
                     </div>
                     <div class="bg-amber-50 rounded-lg p-3 text-center">
                         <p class="text-xs text-amber-600 font-medium">Pendiente</p>
-                        <p class="text-sm font-bold text-amber-800">${{ row.pending|floatformat:0|intcomma }}</p>
+                        <p class="text-sm font-bold text-amber-800">${{ row.totals.pending|floatformat:0|intcomma }}</p>
                     </div>
                     <div class="bg-blue-50 rounded-lg p-3 text-center">
                         <p class="text-xs text-blue-600 font-medium">Proxima cuota</p>
                         {% if row.next_installment %}
                         <p class="text-sm font-bold text-blue-800">${{ row.next_installment.valor_total|floatformat:0|intcomma }}</p>
-                        <p class="text-xs text-blue-500">{{ row.next_installment.fecha|date:"d M Y" }}</p>
+                        <p class="text-xs text-blue-500">{{ row.next_installment.fecha|date:"d M Y" }}{% if row.next_installment.addendum_id %} · Adicional No. {{ row.next_installment.addendum.number }}{% endif %}</p>
                         {% else %}
                         <p class="text-sm font-bold text-blue-800">--</p>
                         {% endif %}

@@ -11,13 +11,13 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from sales.models import Sale
+from sales.models import Sale, SaleAddendum
 from users.models import RoleCode, User
 
 from .models import PaymentApplication, PaymentMethod, TreasuryReceiptRequestState
 
 
-BLOCKING_ALERT_CODES = {"VALOR_MAYOR_CAPITAL_PENDIENTE"}
+BLOCKING_ALERT_CODES = {"VALOR_MAYOR_CAPITAL_PENDIENTE", "ACTA_NO_VIGENTE"}
 MANUAL_ALERT_CODES = {
     "APLICACION_A_MUCHAS_CUOTAS_FUTURAS",
     "PAGO_EN_CUOTAS_NO_VENCIDAS_EXCESIVO",
@@ -64,8 +64,32 @@ def _system_user():
     return User.objects.order_by("id").first()
 
 
+def addendum_destination_error(sale, addendum):
+    """Motivo por el que el acta no puede recibir pagos de la venta ("" si puede)."""
+    if addendum is None:
+        return ""
+    if sale is None or addendum.sale_id != sale.pk:
+        return "El acta de adicional no pertenece al contrato de la solicitud."
+    if addendum.status != SaleAddendum.Status.SIGNED:
+        return (
+            f"El acta de adicional No. {addendum.number} está "
+            f"{addendum.get_status_display().lower()}; solo las actas firmadas reciben pagos."
+        )
+    return ""
+
+
+def _destination_payload(state):
+    addendum = state.addendum
+    return {
+        "destino": "adicional" if addendum else "contrato",
+        "acta_id": addendum.pk if addendum else None,
+        "acta_numero": addendum.number if addendum else None,
+    }
+
+
 def _request_to_item(state):
     return {
+        **_destination_payload(state),
         "id": state.external_request_id,
         "cliente": state.client_name,
         "proyecto_nombre": state.project_name,
@@ -78,16 +102,24 @@ def _request_to_item(state):
     }
 
 
-def _pending_capital_for_sale(sale):
+def _pending_capital_for_sale(sale, addendum=None):
+    """Capital pendiente del destino: el contrato o, si se da, una acta de adicional."""
     plan = getattr(sale, "payment_plan", None)
     if not plan:
         return Decimal("0"), []
-    schedule_items = list(plan.schedule_items.order_by("fecha", "n"))
+    if addendum is not None:
+        items = plan.schedule_items.filter(addendum=addendum)
+        paid_filter = {"schedule_item__addendum": addendum}
+    else:
+        items = plan.contract_items()
+        paid_filter = {"schedule_item__addendum__isnull": True}
+    schedule_items = list(items.order_by("fecha", "n"))
     total_capital = sum((item.capital for item in schedule_items), Decimal("0"))
     paid_capital = (
         PaymentApplication.objects.filter(
             receipt__sale=sale,
             concept=PaymentApplication.Concept.CAPITAL,
+            **paid_filter,
         ).aggregate(t=Sum("amount"))["t"]
         or Decimal("0")
     )
@@ -106,7 +138,13 @@ def _validate_business_rules(state, valor, fecha_pago):
         )
         return alerts
 
-    pending_capital, schedule_items = _pending_capital_for_sale(sale)
+    addendum = state.addendum
+    destination_error = addendum_destination_error(sale, addendum)
+    if destination_error:
+        alerts.append({"code": "ACTA_NO_VIGENTE", "message": destination_error})
+        return alerts
+
+    pending_capital, schedule_items = _pending_capital_for_sale(sale, addendum)
     if valor <= 0:
         alerts.append(
             {"code": "VALOR_INCONSISTENTE_CON_PLAN", "message": "El valor debe ser mayor a cero."}
@@ -115,7 +153,11 @@ def _validate_business_rules(state, valor, fecha_pago):
         alerts.append(
             {
                 "code": "VALOR_MAYOR_CAPITAL_PENDIENTE",
-                "message": "El valor supera el capital pendiente del contrato.",
+                "message": (
+                    f"El valor supera el capital pendiente del acta de adicional No. {addendum.number}."
+                    if addendum
+                    else "El valor supera el capital pendiente del contrato."
+                ),
             }
         )
 
@@ -178,6 +220,22 @@ def api_treasury_create_request(request):
         return _json_error("sale_id es requerido", code="missing_sale_id")
     sale = get_object_or_404(Sale, pk=sale_id)
 
+    # Destino opcional: acta de adicional por id ("acta_id") o por número
+    # dentro del contrato ("acta_numero"). Sin ninguno, el pago es del contrato.
+    addendum = None
+    acta_id, acta_numero = data.get("acta_id"), data.get("acta_numero")
+    if acta_id not in (None, "") or acta_numero not in (None, ""):
+        lookup = {"pk": acta_id} if acta_id not in (None, "") else {"number": acta_numero}
+        try:
+            addendum = SaleAddendum.objects.filter(sale=sale, **lookup).first()
+        except (TypeError, ValueError):
+            addendum = None
+        if addendum is None:
+            return _json_error("El acta de adicional no existe en este contrato.", code="invalid_addendum")
+        destination_error = addendum_destination_error(sale, addendum)
+        if destination_error:
+            return _json_error(destination_error, status=409, code="addendum_not_signed")
+
     external_id = data.get("id") or str(uuid.uuid4())
     try:
         payment_date = (
@@ -190,6 +248,7 @@ def api_treasury_create_request(request):
         external_request_id=str(external_id),
         defaults={
             "sale": sale,
+            "addendum": addendum,
             "client_name": data.get("cliente") or "",
             "project_name": sale.project.name,
             "amount_reported": _to_decimal(data.get("valor", 0)),
@@ -204,10 +263,23 @@ def api_treasury_create_request(request):
     )
     if not created:
         return JsonResponse(
-            {"id": state.external_request_id, "created": False, "status": state.status},
+            {
+                "id": state.external_request_id,
+                "created": False,
+                "status": state.status,
+                **_destination_payload(state),
+            },
             status=200,
         )
-    return JsonResponse({"id": state.external_request_id, "created": True, "status": state.status}, status=201)
+    return JsonResponse(
+        {
+            "id": state.external_request_id,
+            "created": True,
+            "status": state.status,
+            **_destination_payload(state),
+        },
+        status=201,
+    )
 
 
 @csrf_exempt
@@ -393,6 +465,9 @@ def api_treasury_generate_receipt(request, solicitud_id):
     sale = state.sale
     if not sale:
         return _json_error("La solicitud no tiene venta asociada", status=400, code="missing_sale")
+    destination_error = addendum_destination_error(sale, state.addendum)
+    if destination_error and not state.linked_receipt_id:
+        return _json_error(destination_error, status=409, code="addendum_not_signed")
     method = None
     if data.get("forma_pago"):
         method = PaymentMethod.objects.filter(
@@ -419,6 +494,7 @@ def api_treasury_generate_receipt(request, solicitud_id):
     receipt = state.linked_receipt
     if not receipt:
         receipt = sale.receipts.create(
+            addendum=state.addendum,
             amount=amount,
             date_paid=paid_date,
             payment_method=method,
@@ -451,6 +527,7 @@ def api_treasury_generate_receipt(request, solicitud_id):
             "id": receipt.id,
             "nro_recibo": receipt.id,
             "solicitud_id": state.external_request_id,
+            **_destination_payload(state),
         }
     )
 

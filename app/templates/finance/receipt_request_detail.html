@@ -10,7 +10,7 @@
             <p class="text-sm text-gray-500"><a href="{% url 'finance:receipt_request_list' %}" class="link link-hover">Solicitudes de recibo</a> / {{ item.external_request_id }}</p>
             <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 truncate">{{ item.client_name|default:"Sin cliente" }}</h1>
             <p class="text-gray-600 mt-1">
-                {% if item.sale_id %}Contrato #{{ item.sale.contract_number|default:item.sale_id }}{% else %}Sin contrato{% endif %}{% if item.project_name %} · {{ item.project_name }}{% endif %}
+                {% if item.sale_id %}Contrato #{{ item.sale.contract_number|default:item.sale_id }}{% else %}Sin contrato{% endif %}{% if item.project_name %} · {{ item.project_name }}{% endif %}{% if item.addendum_id %} · <span class="badge badge-sm badge-outline">Adicional No. {{ item.addendum.number }}</span>{% endif %}
             </p>
         </div>
         <a href="{% url 'finance:receipt_request_list' %}" class="btn btn-neutral-elegant w-full sm:w-auto">Volver a la bandeja</a>
