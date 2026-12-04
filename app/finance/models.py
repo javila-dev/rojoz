@@ -180,7 +180,17 @@ class TreasuryReceiptRequestState(models.Model):
         VALIDATED = "VALIDATED", "Validada"
         REQUIRES_MANUAL = "REQUIRES_MANUAL", "Requiere revisión manual"
         BLOCKED = "BLOCKED", "Bloqueada"
+        REJECTED = "REJECTED", "Rechazada"
         RECEIPT_CREATED = "RECEIPT_CREATED", "Recibo creado"
+
+    # Estados desde los que tesorería puede aprobar (emitir el recibo).
+    APPROVABLE_STATUSES = (Status.PENDING, Status.VALIDATED, Status.REQUIRES_MANUAL)
+    # Estados desde los que se puede rechazar.
+    REJECTABLE_STATUSES = (
+        Status.PENDING, Status.VALIDATED, Status.REQUIRES_MANUAL, Status.BLOCKED,
+    )
+    # Estados cerrados: no cuentan como "en trámite".
+    CLOSED_STATUSES = (Status.RECEIPT_CREATED, Status.REJECTED)
 
     class ValidationResult(models.TextChoices):
         SIN_ALERTAS = "sin_alertas", "Sin alertas"
@@ -261,6 +271,34 @@ class TreasuryReceiptRequestState(models.Model):
 
     def __str__(self):
         return f"{self.external_request_id} ({self.status})"
+
+    @property
+    def can_approve(self):
+        return self.status in self.APPROVABLE_STATUSES
+
+    @property
+    def can_reject(self):
+        return self.status in self.REJECTABLE_STATUSES
+
+    @property
+    def delete_block_reason(self):
+        """Motivo por el que no se puede eliminar ("" si se puede).
+
+        Una solicitud que ya generó recibo es la traza de ese pago (el recibo
+        y sus aplicaciones al cronograma siguen vigentes), así que no se borra.
+        """
+        if self.linked_receipt_id:
+            return (
+                f"La solicitud ya generó el recibo #{self.linked_receipt_id}; "
+                "no se puede eliminar porque es el soporte de ese pago."
+            )
+        if self.status == self.Status.RECEIPT_CREATED:
+            return "La solicitud ya tiene recibo emitido; no se puede eliminar."
+        return ""
+
+    @property
+    def can_delete(self):
+        return not self.delete_block_reason
 
 
 def _calculate_mora(schedule_item, date_paid, grace_days, mora_rate_monthly):

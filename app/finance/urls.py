@@ -18,6 +18,9 @@ urlpatterns = [
     path('solicitudes-recibo/<str:solicitud_id>/validar/', views.receipt_request_validate_action, name='receipt_request_validate_action'),
     path('solicitudes-recibo/<str:solicitud_id>/generar/', views.receipt_request_generate_action, name='receipt_request_generate_action'),
     path('solicitudes-recibo/<str:solicitud_id>/manual/', views.receipt_request_mark_manual_action, name='receipt_request_mark_manual_action'),
+    path('solicitudes-recibo/<str:solicitud_id>/aprobar/', views.receipt_request_approve_action, name='receipt_request_approve_action'),
+    path('solicitudes-recibo/<str:solicitud_id>/rechazar/', views.receipt_request_reject_action, name='receipt_request_reject_action'),
+    path('solicitudes-recibo/<str:solicitud_id>/eliminar/', views.receipt_request_delete, name='receipt_request_delete'),
 
     # Formas de pago (por proyecto)
     path('formas-pago/<int:project_id>/', views.payment_method_list, name='payment_method_list'),

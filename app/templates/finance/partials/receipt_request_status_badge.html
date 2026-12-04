@@ -1,0 +1,6 @@
+{% if item.status == "PENDING" %}<span class="badge badge-warning badge-sm whitespace-nowrap">Pendiente</span>
+{% elif item.status == "VALIDATED" %}<span class="badge badge-info badge-sm whitespace-nowrap">Validada</span>
+{% elif item.status == "REQUIRES_MANUAL" %}<span class="badge badge-warning badge-outline badge-sm whitespace-nowrap">Revisión manual</span>
+{% elif item.status == "BLOCKED" %}<span class="badge badge-error badge-sm whitespace-nowrap">Bloqueada</span>
+{% elif item.status == "REJECTED" %}<span class="badge badge-ghost badge-sm whitespace-nowrap">Rechazada</span>
+{% else %}<span class="badge badge-success badge-sm whitespace-nowrap">Recibo emitido</span>{% endif %}

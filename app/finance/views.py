@@ -8,18 +8,20 @@ import csv
 from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.http import HttpResponse, FileResponse, Http404
 from django.shortcuts import render, redirect, get_object_or_404
 from django.template.loader import render_to_string
 from django.contrib import messages
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from weasyprint import HTML
 
 from django.contrib.auth.decorators import login_required
 
 from core.listing import paginate, parse_date, search
 from users.models import User, RoleCode
+from users.permissions import user_has_permission
 from sales.models import Sale, SaleLog
 from inventory.models import Project
 from .models import (
@@ -203,20 +205,33 @@ def receipt_request_list(request):
         qs = qs.filter(filters)
 
     page_obj = paginate(request, qs)
+    requests_page = list(page_obj.object_list)
     filters_active = bool(status or project or date_from or date_to or query)
-    status_counts = {
-        "PENDING": TreasuryReceiptRequestState.objects.filter(status=TreasuryReceiptRequestState.Status.PENDING).count(),
-        "VALIDATED": TreasuryReceiptRequestState.objects.filter(status=TreasuryReceiptRequestState.Status.VALIDATED).count(),
-        "REQUIRES_MANUAL": TreasuryReceiptRequestState.objects.filter(status=TreasuryReceiptRequestState.Status.REQUIRES_MANUAL).count(),
-        "BLOCKED": TreasuryReceiptRequestState.objects.filter(status=TreasuryReceiptRequestState.Status.BLOCKED).count(),
-        "RECEIPT_CREATED": TreasuryReceiptRequestState.objects.filter(status=TreasuryReceiptRequestState.Status.RECEIPT_CREATED).count(),
-    }
+    counts = dict(
+        TreasuryReceiptRequestState.objects.values_list("status")
+        .annotate(n=Count("id"))
+        .values_list("status", "n")
+    )
+    status_counts = {value: counts.get(value, 0) for value in TreasuryReceiptRequestState.Status.values}
+    status_tabs = [
+        {"value": value, "label": label, "count": status_counts[value]}
+        for value, label in TreasuryReceiptRequestState.Status.choices
+    ]
+    project_ids = {item.sale.project_id for item in requests_page if item.sale_id}
+    methods_by_project = {}
+    for method in PaymentMethod.objects.filter(project_id__in=project_ids, is_active=True).order_by("name"):
+        methods_by_project.setdefault(str(method.project_id), []).append(
+            {"id": method.id, "name": method.name}
+        )
     return render(
         request,
         "finance/receipt_request_list.html",
         {
-            "requests": page_obj.object_list,
+            "requests": requests_page,
             "page_obj": page_obj,
+            "status_tabs": status_tabs,
+            "methods_by_project": methods_by_project,
+            "actions": _receipt_request_action_perms(request.user),
             "filters": {
                 "status": status,
                 "q": query,
@@ -274,6 +289,103 @@ def receipt_request_create(request):
     )
 
 
+def _receipt_request_action_perms(user):
+    """Qué acciones de la bandeja puede ejecutar el usuario (para mostrar botones)."""
+    return {
+        "approve": user_has_permission(user, "finance:receipt_request_approve_action"),
+        "reject": user_has_permission(user, "finance:receipt_request_reject_action"),
+        "delete": user_has_permission(user, "finance:receipt_request_delete"),
+    }
+
+
+def _redirect_back(request, fallback):
+    """Vuelve a ``next`` (mismo sitio) o, si no es seguro, a ``fallback``."""
+    target = request.POST.get("next") or ""
+    if target and url_has_allowed_host_and_scheme(
+        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(target)
+    return fallback
+
+
+def _apply_request_validation(item, valor, fecha_pago):
+    """Corre las reglas de negocio y deja la solicitud en el estado resultante (sin guardar)."""
+    alerts = _validate_business_rules(item, valor, fecha_pago)
+    result = _validation_result_from_alerts(alerts)
+    item.validation_payload = {
+        "valor": str(valor),
+        "fecha_pago": fecha_pago.isoformat() if fecha_pago else None,
+    }
+    item.validation_response = {"alerts": alerts, "resultado": result}
+    item.validation_result = result
+    item.alerts = alerts
+    item.amount_reported = valor
+    if fecha_pago:
+        item.payment_date = fecha_pago
+    if result == TreasuryReceiptRequestState.ValidationResult.SIN_ALERTAS:
+        item.status = TreasuryReceiptRequestState.Status.VALIDATED
+        item.review_reason = ""
+        item.form_token = uuid.uuid4().hex
+    elif result == TreasuryReceiptRequestState.ValidationResult.BLOQUEO:
+        item.status = TreasuryReceiptRequestState.Status.BLOCKED
+        item.review_reason = "Bloqueo por reglas de negocio."
+        item.form_token = ""
+    else:
+        item.status = TreasuryReceiptRequestState.Status.REQUIRES_MANUAL
+        item.review_reason = "Requiere revisión manual por alertas."
+        item.form_token = ""
+    return result
+
+
+def _approve_manual_review(item, review_reason):
+    item.status = TreasuryReceiptRequestState.Status.VALIDATED
+    item.validation_result = TreasuryReceiptRequestState.ValidationResult.SIN_ALERTAS
+    item.form_token = uuid.uuid4().hex
+    item.review_reason = review_reason or item.review_reason or "Aprobada en revisión manual."
+    item.save(update_fields=["status", "validation_result", "form_token", "review_reason", "updated_at"])
+
+
+def _create_receipt_from_request(request, item, payment_method_id):
+    """Emite el recibo de una solicitud ya validada. Devuelve ``(recibo, error)``."""
+    if not item.sale_id:
+        return None, "La solicitud no tiene contrato asociado."
+
+    method = None
+    if payment_method_id:
+        method = PaymentMethod.objects.filter(
+            project=item.sale.project,
+            id=payment_method_id,
+            is_active=True,
+        ).first()
+    if not method:
+        method = PaymentMethod.objects.filter(project=item.sale.project, is_active=True).order_by("name").first()
+    if not method:
+        return None, "No hay forma de pago activa para el proyecto."
+
+    creator = request.user if request.user.is_authenticated else _system_user()
+    if not creator:
+        return None, "No hay usuario disponible para crear el recibo."
+
+    receipt = item.linked_receipt
+    if not receipt:
+        receipt = PaymentReceipt.objects.create(
+            sale=item.sale,
+            amount=item.amount_reported,
+            date_paid=item.payment_date or date.today(),
+            payment_method=method,
+            notes="Pago recibido de cliente",
+            condonacion_mora=item.condonacion_mora,
+            created_by=creator,
+        )
+        receipt.apply_to_schedule()
+
+    item.status = TreasuryReceiptRequestState.Status.RECEIPT_CREATED
+    item.linked_receipt = receipt
+    item.receipt_response = {"id": receipt.id, "nro_recibo": receipt.id}
+    item.save(update_fields=["status", "linked_receipt", "receipt_response", "updated_at"])
+    return receipt, ""
+
+
 def receipt_request_detail(request, solicitud_id):
     item = get_object_or_404(TreasuryReceiptRequestState, external_request_id=solicitud_id)
     methods = PaymentMethod.objects.filter(
@@ -286,7 +398,11 @@ def receipt_request_detail(request, solicitud_id):
         {
             "item": item,
             "payment_methods": methods,
+            "methods_by_project": {
+                str(item.sale.project_id): [{"id": m.id, "name": m.name} for m in methods]
+            } if item.sale_id else {},
             "alerts": item.alerts or [],
+            "actions": _receipt_request_action_perms(request.user),
         },
     )
 
@@ -308,32 +424,12 @@ def receipt_request_validate_action(request, solicitud_id):
         messages.error(request, "Fecha inválida. Usa formato YYYY-MM-DD.")
         return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
 
-    alerts = _validate_business_rules(item, valor, fecha_pago)
-    result = _validation_result_from_alerts(alerts)
-    item.validation_payload = {
-        "valor": str(valor),
-        "fecha_pago": fecha_pago.isoformat() if fecha_pago else None,
-    }
-    item.validation_response = {"alerts": alerts, "resultado": result}
-    item.validation_result = result
-    item.alerts = alerts
-    item.amount_reported = valor
-    if fecha_pago:
-        item.payment_date = fecha_pago
+    result = _apply_request_validation(item, valor, fecha_pago)
     if result == TreasuryReceiptRequestState.ValidationResult.SIN_ALERTAS:
-        item.status = TreasuryReceiptRequestState.Status.VALIDATED
-        item.review_reason = ""
-        item.form_token = uuid.uuid4().hex
         messages.success(request, "Validación sin alertas. Lista para generar recibo.")
     elif result == TreasuryReceiptRequestState.ValidationResult.BLOQUEO:
-        item.status = TreasuryReceiptRequestState.Status.BLOCKED
-        item.review_reason = "Bloqueo por reglas de negocio."
-        item.form_token = ""
         messages.error(request, "Solicitud bloqueada por reglas de negocio.")
     else:
-        item.status = TreasuryReceiptRequestState.Status.REQUIRES_MANUAL
-        item.review_reason = "Requiere revisión manual por alertas."
-        item.form_token = ""
         messages.warning(request, "Solicitud enviada a revisión manual por alertas.")
     item.save()
     return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
@@ -358,45 +454,10 @@ def receipt_request_generate_action(request, solicitud_id):
         messages.error(request, "form_token inválido.")
         return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
 
-    if not item.sale_id:
-        messages.error(request, "La solicitud no tiene contrato asociado.")
+    receipt, error = _create_receipt_from_request(request, item, request.POST.get("payment_method_id"))
+    if error:
+        messages.error(request, error)
         return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
-
-    method = None
-    if request.POST.get("payment_method_id"):
-        method = PaymentMethod.objects.filter(
-            project=item.sale.project,
-            id=request.POST.get("payment_method_id"),
-            is_active=True,
-        ).first()
-    if not method:
-        method = PaymentMethod.objects.filter(project=item.sale.project, is_active=True).order_by("name").first()
-    if not method:
-        messages.error(request, "No hay forma de pago activa para el proyecto.")
-        return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
-
-    creator = request.user if request.user.is_authenticated else _system_user()
-    if not creator:
-        messages.error(request, "No hay usuario disponible para crear el recibo.")
-        return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
-
-    receipt = item.linked_receipt
-    if not receipt:
-        receipt = PaymentReceipt.objects.create(
-            sale=item.sale,
-            amount=item.amount_reported,
-            date_paid=item.payment_date or date.today(),
-            payment_method=method,
-            notes="Pago recibido de cliente",
-            condonacion_mora=item.condonacion_mora,
-            created_by=creator,
-        )
-        receipt.apply_to_schedule()
-
-    item.status = TreasuryReceiptRequestState.Status.RECEIPT_CREATED
-    item.linked_receipt = receipt
-    item.receipt_response = {"id": receipt.id, "nro_recibo": receipt.id}
-    item.save(update_fields=["status", "linked_receipt", "receipt_response", "updated_at"])
     messages.success(request, f"Recibo generado correctamente: #{receipt.id}.")
     return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
 
@@ -408,11 +469,7 @@ def receipt_request_mark_manual_action(request, solicitud_id):
     review_reason = (request.POST.get("review_reason") or "").strip()
 
     if item.status == TreasuryReceiptRequestState.Status.REQUIRES_MANUAL:
-        item.status = TreasuryReceiptRequestState.Status.VALIDATED
-        item.validation_result = TreasuryReceiptRequestState.ValidationResult.SIN_ALERTAS
-        item.form_token = uuid.uuid4().hex
-        item.review_reason = review_reason or item.review_reason or "Aprobada en revisión manual."
-        item.save(update_fields=["status", "validation_result", "form_token", "review_reason", "updated_at"])
+        _approve_manual_review(item, review_reason)
         messages.success(request, "Revisión manual aprobada. La solicitud quedó habilitada para generar recibo.")
         return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
 
@@ -422,6 +479,117 @@ def receipt_request_mark_manual_action(request, solicitud_id):
     item.save(update_fields=["status", "form_token", "review_reason", "updated_at"])
     messages.info(request, "Solicitud enviada a revisión manual.")
     return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
+
+
+@transaction.atomic
+def receipt_request_approve_action(request, solicitud_id):
+    """Aprobar en un paso: valida (o aprueba la revisión manual) y emite el recibo.
+
+    Encadena las mismas reglas de "Ejecutar validación", "Aprobar revisión
+    manual" y "Generar recibo". Si la validación encuentra alertas o bloqueo,
+    se detiene ahí y no emite nada.
+    """
+    detail = redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
+    if request.method != "POST":
+        return detail
+    item = get_object_or_404(
+        TreasuryReceiptRequestState.objects.select_for_update(),
+        external_request_id=solicitud_id,
+    )
+    back = _redirect_back(request, detail)
+    Status = TreasuryReceiptRequestState.Status
+    Result = TreasuryReceiptRequestState.ValidationResult
+
+    if item.status == Status.RECEIPT_CREATED and item.linked_receipt_id:
+        messages.info(request, f"La solicitud ya tenía recibo: #{item.linked_receipt_id}.")
+        return back
+    if not item.can_approve:
+        messages.error(
+            request,
+            f"No se puede aprobar una solicitud en estado «{item.get_status_display()}».",
+        )
+        return back
+
+    if item.status == Status.REQUIRES_MANUAL:
+        _approve_manual_review(item, (request.POST.get("review_reason") or "").strip())
+    elif item.status == Status.PENDING or not item.form_token:
+        result = _apply_request_validation(item, item.amount_reported, item.payment_date)
+        item.save()
+        detail_msgs = " ".join(a.get("message", "") for a in item.alerts if isinstance(a, dict))
+        if result == Result.BLOQUEO:
+            messages.error(
+                request,
+                f"No se aprobó: la solicitud quedó bloqueada por reglas de negocio. {detail_msgs}".strip(),
+            )
+            return back
+        if result != Result.SIN_ALERTAS:
+            messages.warning(
+                request,
+                "No se aprobó todavía: la validación encontró alertas y la solicitud quedó en "
+                f"revisión manual. {detail_msgs} Revísalas y vuelve a aprobar si corresponde.",
+            )
+            return back
+
+    receipt, error = _create_receipt_from_request(request, item, request.POST.get("payment_method_id"))
+    if error:
+        messages.error(request, error)
+        return back
+    messages.success(request, f"Solicitud aprobada. Recibo generado: #{receipt.id}.")
+    return back
+
+
+def receipt_request_reject_action(request, solicitud_id):
+    detail = redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
+    if request.method != "POST":
+        return detail
+    item = get_object_or_404(TreasuryReceiptRequestState, external_request_id=solicitud_id)
+    back = _redirect_back(request, detail)
+    if not item.can_reject:
+        messages.error(
+            request,
+            f"No se puede rechazar una solicitud en estado «{item.get_status_display()}».",
+        )
+        return back
+    reason = (request.POST.get("review_reason") or "").strip()
+    item.status = TreasuryReceiptRequestState.Status.REJECTED
+    # Sin token no se puede emitir recibo (ni desde la app ni desde la API).
+    item.form_token = ""
+    item.review_reason = reason or "Rechazada por tesorería."
+    item.save(update_fields=["status", "form_token", "review_reason", "updated_at"])
+    messages.success(request, f"Solicitud {item.external_request_id} rechazada.")
+    return back
+
+
+def _delete_stored_file(storage, name):
+    try:
+        storage.delete(name)
+    except Exception:  # El soporte huérfano no debe romper la eliminación.
+        pass
+
+
+@transaction.atomic
+def receipt_request_delete(request, solicitud_id):
+    """Elimina una solicitud (solo POST). Bloquea las que ya generaron recibo."""
+    if request.method != "POST":
+        return redirect("finance:receipt_request_detail", solicitud_id=solicitud_id)
+    item = get_object_or_404(
+        TreasuryReceiptRequestState.objects.select_for_update(),
+        external_request_id=solicitud_id,
+    )
+    back = _redirect_back(request, redirect("finance:receipt_request_list"))
+    block_reason = item.delete_block_reason
+    if block_reason:
+        messages.error(request, block_reason)
+        return back
+
+    label = item.external_request_id
+    evidence = item.support_evidence
+    if evidence:
+        storage, name = evidence.storage, evidence.name
+        transaction.on_commit(lambda: _delete_stored_file(storage, name))
+    item.delete()
+    messages.success(request, f"Solicitud {label} eliminada.")
+    return back
 
 
 def advisor_list(request):

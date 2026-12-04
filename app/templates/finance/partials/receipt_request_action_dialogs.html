@@ -1,0 +1,141 @@
+{% comment %}
+Diálogos de confirmación compartidos por la bandeja y el detalle de solicitudes.
+Los abre cualquier botón con data-action="approve|reject|delete" y data-url.
+`next_url`: a dónde volver tras la acción.
+{% endcomment %}
+<dialog id="rr-approve-dialog" class="modal modal-bottom sm:modal-middle">
+    <div class="modal-box">
+        <h3 class="font-bold text-lg">Aprobar solicitud</h3>
+        <p class="py-2 text-sm text-gray-600">
+            Se validará el pago y se generará el recibo de caja de <strong data-fill="client"></strong> por <strong data-fill="amount"></strong>.
+        </p>
+        <div data-fill-block="manual" class="alert alert-warning text-sm py-2 hidden">
+            <div>
+                <p class="font-semibold">Tiene alertas de validación:</p>
+                <ul class="list-disc pl-5" data-fill="alerts"></ul>
+                <p class="mt-1">Al aprobar confirmas que las revisaste.</p>
+            </div>
+        </div>
+        <form method="post" data-dialog-form class="space-y-3 mt-2">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <label class="form-control w-full">
+                <span class="label-text text-sm mb-1">Forma de pago</span>
+                <select name="payment_method_id" class="select select-bordered select-sm w-full" data-methods-select>
+                    <option value="">Automática</option>
+                </select>
+            </label>
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" data-dialog-close>Cancelar</button>
+                <button type="submit" class="btn btn-success">Aprobar y generar recibo</button>
+            </div>
+        </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
+</dialog>
+
+<dialog id="rr-reject-dialog" class="modal modal-bottom sm:modal-middle">
+    <div class="modal-box">
+        <h3 class="font-bold text-lg">Rechazar solicitud</h3>
+        <p class="py-2 text-sm text-gray-600">
+            La solicitud de <strong data-fill="client"></strong> por <strong data-fill="amount"></strong> quedará rechazada y no se generará recibo.
+        </p>
+        <form method="post" data-dialog-form class="space-y-3">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <label class="form-control w-full">
+                <span class="label-text text-sm mb-1">Motivo (opcional)</span>
+                <textarea name="review_reason" rows="2" class="textarea textarea-bordered w-full" placeholder="Ej.: el soporte no corresponde al pago"></textarea>
+            </label>
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" data-dialog-close>Cancelar</button>
+                <button type="submit" class="btn btn-error">Rechazar</button>
+            </div>
+        </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
+</dialog>
+
+<dialog id="rr-delete-dialog" class="modal modal-bottom sm:modal-middle">
+    <div class="modal-box">
+        <h3 class="font-bold text-lg">¿Eliminar la solicitud?</h3>
+        <p class="py-2 text-sm text-gray-600">
+            Se eliminará la solicitud de <strong data-fill="client"></strong> por <strong data-fill="amount"></strong> junto con su soporte.
+            Esta acción no se puede deshacer.
+        </p>
+        <form method="post" data-dialog-form>
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ delete_next_url|default:next_url }}">
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" data-dialog-close>Cancelar</button>
+                <button type="submit" class="btn btn-error">Sí, eliminar</button>
+            </div>
+        </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
+</dialog>
+
+<script>
+  (function () {
+    const dialogs = {
+      approve: document.getElementById("rr-approve-dialog"),
+      reject: document.getElementById("rr-reject-dialog"),
+      delete: document.getElementById("rr-delete-dialog"),
+    };
+    let methodsByProject = {};
+    const dataEl = document.getElementById("payment-methods-data");
+    if (dataEl) {
+      try { methodsByProject = JSON.parse(dataEl.textContent) || {}; } catch (e) { methodsByProject = {}; }
+    }
+
+    function fill(dialog, name, value) {
+      dialog.querySelectorAll('[data-fill="' + name + '"]').forEach(function (el) { el.textContent = value || ""; });
+    }
+
+    function fillMethods(dialog, projectId) {
+      const select = dialog.querySelector("[data-methods-select]");
+      if (!select) return;
+      while (select.options.length > 1) select.remove(1);
+      (methodsByProject[projectId] || []).forEach(function (m) {
+        select.add(new Option(m.name, m.id));
+      });
+      select.value = "";
+    }
+
+    document.addEventListener("click", function (ev) {
+      const trigger = ev.target.closest("[data-action][data-url]");
+      if (!trigger) return;
+      const dialog = dialogs[trigger.dataset.action];
+      if (!dialog) return;
+      ev.preventDefault();
+      dialog.querySelector("[data-dialog-form]").action = trigger.dataset.url;
+      fill(dialog, "client", trigger.dataset.client);
+      fill(dialog, "amount", trigger.dataset.amount);
+      if (trigger.dataset.action === "approve") {
+        fillMethods(dialog, trigger.dataset.project || "");
+        const alerts = (trigger.dataset.alerts || "").split("|").filter(Boolean);
+        const block = dialog.querySelector('[data-fill-block="manual"]');
+        const list = dialog.querySelector('[data-fill="alerts"]');
+        list.innerHTML = "";
+        alerts.forEach(function (text) {
+          const li = document.createElement("li");
+          li.textContent = text;
+          list.appendChild(li);
+        });
+        block.classList.toggle("hidden", !(trigger.dataset.manual && alerts.length));
+      }
+      dialog.showModal();
+    });
+
+    document.querySelectorAll("[data-dialog-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { btn.closest("dialog").close(); });
+    });
+    // Evita doble envío (doble recibo) mientras responde el servidor.
+    document.querySelectorAll("[data-dialog-form]").forEach(function (form) {
+      form.addEventListener("submit", function () {
+        const submit = form.querySelector('button[type="submit"]');
+        if (submit) { submit.disabled = true; submit.classList.add("loading"); }
+      });
+    });
+  })();
+</script>

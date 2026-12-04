@@ -4,13 +4,13 @@
 {% block title %}Solicitudes de recibo{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto space-y-6">
-    <div class="flex items-start justify-between gap-4">
+<div class="max-w-6xl mx-auto space-y-5">
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
             <h1 class="text-3xl font-bold text-gray-900">Solicitudes de recibo</h1>
-            <p class="text-gray-600 mt-2">Bandeja operativa para asesores y tesorería.</p>
+            <p class="text-gray-600 mt-1">Revisa el soporte y aprueba o rechaza cada pago reportado.</p>
         </div>
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('create_request_modal').showModal()">
+        <button type="button" class="btn btn-primary w-full sm:w-auto" onclick="document.getElementById('create_request_modal').showModal()">
             Nueva solicitud
         </button>
     </div>
@@ -18,63 +18,52 @@
     {% if messages %}
     <div class="space-y-2">
         {% for message in messages %}
-        <div class="alert {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-success{% endif %}">
+        <div role="alert" class="alert {% if message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% elif message.tags == 'info' %}alert-info{% else %}alert-success{% endif %}">
             <span>{{ message }}</span>
         </div>
         {% endfor %}
     </div>
     {% endif %}
 
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div class="stat bg-white border border-gray-200 rounded-lg shadow-sm">
-            <div class="stat-title">Pendientes</div>
-            <div class="stat-value text-lg">{{ status_counts.PENDING }}</div>
-        </div>
-        <div class="stat bg-white border border-gray-200 rounded-lg shadow-sm">
-            <div class="stat-title">Validadas</div>
-            <div class="stat-value text-lg">{{ status_counts.VALIDATED }}</div>
-        </div>
-        <div class="stat bg-white border border-gray-200 rounded-lg shadow-sm">
-            <div class="stat-title">Manual</div>
-            <div class="stat-value text-lg">{{ status_counts.REQUIRES_MANUAL }}</div>
-        </div>
-        <div class="stat bg-white border border-gray-200 rounded-lg shadow-sm">
-            <div class="stat-title">Bloqueadas</div>
-            <div class="stat-value text-lg">{{ status_counts.BLOCKED }}</div>
-        </div>
-        <div class="stat bg-white border border-gray-200 rounded-lg shadow-sm">
-            <div class="stat-title">Con recibo</div>
-            <div class="stat-value text-lg">{{ status_counts.RECEIPT_CREATED }}</div>
-        </div>
-    </div>
+    {# Estados: sirven de filtro y de contador a la vez #}
+    <nav class="flex gap-2 overflow-x-auto pb-1" aria-label="Filtrar por estado">
+        <a href="?{% if filters.q %}q={{ filters.q|urlencode }}&amp;{% endif %}{% if filters.proyecto %}proyecto={{ filters.proyecto }}&amp;{% endif %}{% if filters.desde %}desde={{ filters.desde }}&amp;{% endif %}{% if filters.hasta %}hasta={{ filters.hasta }}{% endif %}"
+           class="btn btn-sm rounded-full whitespace-nowrap {% if not filters.status %}btn-neutral{% else %}btn-ghost border border-gray-200 bg-white{% endif %}">
+            Todas
+        </a>
+        {% for tab in status_tabs %}
+        <a href="?status={{ tab.value }}{% if filters.q %}&amp;q={{ filters.q|urlencode }}{% endif %}{% if filters.proyecto %}&amp;proyecto={{ filters.proyecto }}{% endif %}{% if filters.desde %}&amp;desde={{ filters.desde }}{% endif %}{% if filters.hasta %}&amp;hasta={{ filters.hasta }}{% endif %}"
+           class="btn btn-sm rounded-full whitespace-nowrap {% if filters.status == tab.value %}btn-neutral{% else %}btn-ghost border border-gray-200 bg-white{% endif %}"
+           {% if filters.status == tab.value %}aria-current="true"{% endif %}>
+            {{ tab.label }} <span class="badge badge-sm {% if filters.status == tab.value %}badge-ghost{% else %}bg-gray-100 border-0{% endif %}">{{ tab.count }}</span>
+        </a>
+        {% endfor %}
+    </nav>
 
-    <form method="get" class="flex flex-col md:flex-row md:flex-wrap gap-2 md:items-center" role="search">
-        <label class="sr-only" for="filter-status">Estado</label>
-        <select id="filter-status" name="status" class="select select-bordered select-sm md:w-52" onchange="this.form.submit()">
-            <option value="">Todos los estados</option>
-            {% for value, label in status_choices %}
-            <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
+    <form method="get" class="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:items-center" role="search">
+        {% if filters.status %}<input type="hidden" name="status" value="{{ filters.status }}">{% endif %}
+        <div class="relative flex-1 sm:min-w-[14rem]">
+            <label class="sr-only" for="filter-q">Buscar</label>
+            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true"></i>
+            <input id="filter-q" type="search" name="q" value="{{ filters.q }}" placeholder="Buscar por cliente, contrato, asesor o ID"
+                   class="input input-bordered input-sm w-full pl-9">
+        </div>
         <label class="sr-only" for="filter-project">Proyecto</label>
-        <select id="filter-project" name="proyecto" class="select select-bordered select-sm md:w-52" onchange="this.form.submit()">
+        <select id="filter-project" name="proyecto" class="select select-bordered select-sm sm:w-48" onchange="this.form.submit()">
             <option value="">Todos los proyectos</option>
             {% for p in projects %}
             <option value="{{ p.pk }}"{% if filters.proyecto == p.pk %} selected{% endif %}>{{ p.name }}</option>
             {% endfor %}
         </select>
-        <div class="flex items-center gap-2 w-full md:w-auto">
-            <label class="text-sm text-gray-600" for="filter-desde">Pago desde</label>
-            <input id="filter-desde" type="date" name="desde" value="{{ filters.desde }}" class="input input-bordered input-sm min-w-0 flex-1 md:flex-none md:w-36">
-            <label class="text-sm text-gray-600" for="filter-hasta">hasta</label>
-            <input id="filter-hasta" type="date" name="hasta" value="{{ filters.hasta }}" class="input input-bordered input-sm min-w-0 flex-1 md:flex-none md:w-36">
-        </div>
-        <div class="relative flex-1 md:min-w-[14rem]">
-            <label class="sr-only" for="filter-q">Buscar</label>
-            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true"></i>
-            <input id="filter-q" type="search" name="q" value="{{ filters.q }}" placeholder="Buscar por ID, contrato, cliente o asesor"
-                   class="input input-bordered input-sm w-full pl-9">
-        </div>
+        <details class="sm:contents" {% if filters.desde or filters.hasta %}open{% endif %}>
+            <summary class="btn btn-sm btn-ghost text-gray-600 sm:hidden justify-start">Filtrar por fecha de pago</summary>
+            <div class="flex items-center gap-2 mt-2 sm:mt-0">
+                <label class="text-sm text-gray-600 whitespace-nowrap" for="filter-desde">Pago desde</label>
+                <input id="filter-desde" type="date" name="desde" value="{{ filters.desde }}" class="input input-bordered input-sm min-w-0 flex-1 sm:flex-none sm:w-36">
+                <label class="text-sm text-gray-600" for="filter-hasta">hasta</label>
+                <input id="filter-hasta" type="date" name="hasta" value="{{ filters.hasta }}" class="input input-bordered input-sm min-w-0 flex-1 sm:flex-none sm:w-36">
+            </div>
+        </details>
         <button type="submit" class="btn btn-sm btn-neutral-elegant">Buscar</button>
         {% if filters_active %}
         <a href="{% url 'finance:receipt_request_list' %}" class="btn btn-sm btn-ghost text-gray-600">Limpiar</a>
@@ -82,67 +71,131 @@
     </form>
 
     <div class="card bg-white border border-gray-200 shadow-sm overflow-hidden">
-        <div class="card-body p-0">
-            <div class="overflow-x-auto">
-                <table class="table table-zebra table-sm w-full">
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Contrato</th>
-                            <th>Cliente</th>
-                            <th>Proyecto</th>
-                            <th>Fecha pago</th>
-                            <th class="text-right">Valor</th>
-                            <th>Estado</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for item in requests %}
-                        <tr>
-                            <td>{{ item.external_request_id }}</td>
-                            <td>#{{ item.sale.contract_number|default:item.sale_id }}</td>
-                            <td>{{ item.client_name|default:"—" }}</td>
-                            <td>{{ item.project_name|default:"—" }}</td>
-                            <td>{{ item.payment_date|date:"d/m/Y"|default:"—" }}</td>
-                            <td class="text-right font-semibold">${{ item.amount_reported|floatformat:0|intcomma }}</td>
-                            <td>
-                                {% if item.status == "PENDING" %}
-                                <span class="badge badge-warning badge-sm">Pendiente</span>
-                                {% elif item.status == "VALIDATED" %}
-                                <span class="badge badge-info badge-sm">Validada</span>
-                                {% elif item.status == "REQUIRES_MANUAL" %}
-                                <span class="badge badge-warning badge-sm">Manual</span>
-                                {% elif item.status == "BLOCKED" %}
-                                <span class="badge badge-error badge-sm">Bloqueada</span>
-                                {% else %}
-                                <span class="badge badge-success badge-sm">Recibo emitido</span>
-                                {% endif %}
-                            </td>
-                            <td class="text-right">
-                                <a href="{% url 'finance:receipt_request_detail' item.external_request_id %}" class="btn btn-xs btn-neutral-elegant">Abrir</a>
-                            </td>
-                        </tr>
-                        {% empty %}
-                        <tr>
-                            <td colspan="8" class="py-12 text-center">
-                                {% if filters_active %}
-                                <p class="text-gray-700 font-medium">Ninguna solicitud coincide con los filtros.</p>
-                                <p class="text-sm text-gray-500 mt-1">Revisa la búsqueda o <a href="{% url 'finance:receipt_request_list' %}" class="link">limpia los filtros</a>.</p>
-                                {% else %}
-                                <p class="text-gray-700 font-medium">No hay solicitudes registradas.</p>
-                                <p class="text-sm text-gray-500 mt-1">Las solicitudes nuevas de asesores y tesorería aparecen aquí.</p>
-                                {% endif %}
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            {% include "partials/pagination.html" with page_obj=page_obj label="solicitudes" %}
+        {# Encabezado de columnas solo en pantallas medianas o más #}
+        <div class="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2 bg-gray-50 border-b border-gray-200 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <div class="md:col-span-4">Cliente / venta</div>
+            <div class="md:col-span-2 text-right">Valor</div>
+            <div class="md:col-span-1">Fecha</div>
+            <div class="md:col-span-1">Soporte</div>
+            <div class="md:col-span-1">Estado</div>
+            <div class="md:col-span-3 text-right">Acciones</div>
         </div>
+        <ul class="divide-y divide-gray-100">
+            {% for item in requests %}
+            <li class="px-4 py-3">
+                <div class="grid grid-cols-2 md:grid-cols-12 gap-x-3 gap-y-2 md:items-center">
+                    <div class="col-span-2 md:col-span-4 min-w-0">
+                        <p class="font-semibold text-gray-900 truncate">{{ item.client_name|default:"Sin cliente" }}</p>
+                        <p class="text-sm text-gray-500 truncate">
+                            {% if item.sale_id %}Contrato #{{ item.sale.contract_number|default:item.sale_id }}{% else %}Sin contrato{% endif %}{% if item.project_name %} · {{ item.project_name }}{% endif %}
+                        </p>
+                    </div>
+                    <div class="md:col-span-2 md:text-right">
+                        <span class="md:hidden block text-xs text-gray-500">Valor</span>
+                        <span class="font-semibold text-gray-900">${{ item.amount_reported|floatformat:0|intcomma }}</span>
+                    </div>
+                    <div class="md:col-span-1 text-sm">
+                        <span class="md:hidden block text-xs text-gray-500">Fecha de pago</span>
+                        {{ item.payment_date|date:"d/m/Y"|default:"—" }}
+                    </div>
+                    <div class="md:col-span-1 text-sm">
+                        <span class="md:hidden block text-xs text-gray-500">Soporte</span>
+                        {% if item.support_evidence %}
+                        <a href="{% url 'finance:receipt_request_evidence' item.external_request_id %}" target="_blank" rel="noopener" class="link link-primary inline-flex items-center gap-1"><i class="ri-file-pdf-2-line" aria-hidden="true"></i>Ver</a>
+                        {% elif item.support_url %}
+                        <a href="{{ item.support_url }}" target="_blank" rel="noopener noreferrer" class="link link-primary inline-flex items-center gap-1"><i class="ri-external-link-line" aria-hidden="true"></i>Ver</a>
+                        {% else %}
+                        <span class="text-gray-400">Sin soporte</span>
+                        {% endif %}
+                    </div>
+                    <div class="md:col-span-1">
+                        <span class="md:hidden block text-xs text-gray-500">Estado</span>
+                        {% include "finance/partials/receipt_request_status_badge.html" with item=item %}
+                        {% if item.alerts and item.status != "RECEIPT_CREATED" %}
+                        <span class="block text-xs text-amber-700 mt-0.5"><i class="ri-error-warning-line" aria-hidden="true"></i> {{ item.alerts|length }} alerta{{ item.alerts|length|pluralize }}</span>
+                        {% endif %}
+                    </div>
+                    <div class="col-span-2 md:col-span-3 flex flex-wrap md:justify-end gap-2">
+                        {% if actions.approve and item.can_approve %}
+                        <button type="button" class="btn btn-sm btn-success flex-1 md:flex-none"
+                                data-action="approve"
+                                data-url="{% url 'finance:receipt_request_approve_action' item.external_request_id %}"
+                                data-client="{{ item.client_name|default:'Sin cliente' }}"
+                                data-amount="${{ item.amount_reported|floatformat:0|intcomma }}"
+                                data-project="{{ item.sale.project_id|default:'' }}"
+                                data-manual="{% if item.status == 'REQUIRES_MANUAL' %}1{% endif %}"
+                                data-alerts="{% for alert in item.alerts %}{{ alert.message }}{% if not forloop.last %}|{% endif %}{% endfor %}">
+                            Aprobar
+                        </button>
+                        {% endif %}
+                        {% if actions.reject and item.can_reject %}
+                        <button type="button" class="btn btn-sm btn-outline btn-error flex-1 md:flex-none"
+                                data-action="reject"
+                                data-url="{% url 'finance:receipt_request_reject_action' item.external_request_id %}"
+                                data-client="{{ item.client_name|default:'Sin cliente' }}"
+                                data-amount="${{ item.amount_reported|floatformat:0|intcomma }}">
+                            Rechazar
+                        </button>
+                        {% endif %}
+                        {% if actions.delete and item.can_delete %}
+                        <button type="button" class="btn btn-sm btn-ghost text-gray-500 hover:text-error" title="Eliminar solicitud"
+                                aria-label="Eliminar solicitud de {{ item.client_name|default:'Sin cliente' }}"
+                                data-action="delete"
+                                data-url="{% url 'finance:receipt_request_delete' item.external_request_id %}"
+                                data-client="{{ item.client_name|default:'Sin cliente' }}"
+                                data-amount="${{ item.amount_reported|floatformat:0|intcomma }}">
+                            <i class="ri-delete-bin-line" aria-hidden="true"></i><span class="md:hidden">Eliminar</span>
+                        </button>
+                        {% endif %}
+                        {% if item.linked_receipt_id %}
+                        <a href="{% url 'finance:receipt_detail' item.linked_receipt_id %}" class="btn btn-sm btn-neutral-elegant flex-1 md:flex-none">Recibo #{{ item.linked_receipt_id }}</a>
+                        {% endif %}
+                    </div>
+                </div>
+                <details class="mt-2 group">
+                    <summary class="text-xs text-gray-500 cursor-pointer select-none hover:text-gray-700 w-fit">Más detalles</summary>
+                    <dl class="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-sm bg-gray-50 rounded-lg p-3">
+                        <div><dt class="inline text-gray-500">ID:</dt> <dd class="inline font-mono text-xs">{{ item.external_request_id }}</dd></div>
+                        <div><dt class="inline text-gray-500">Asesor:</dt> <dd class="inline">{{ item.advisor_name|default:"—" }}</dd></div>
+                        <div><dt class="inline text-gray-500">Registrada:</dt> <dd class="inline">{{ item.created_at|date:"d/m/Y H:i" }}</dd></div>
+                        <div><dt class="inline text-gray-500">Abono a capital:</dt> <dd class="inline">{{ item.abono_capital|yesno:"Sí,No" }}</dd></div>
+                        <div><dt class="inline text-gray-500">Condonación de mora:</dt> <dd class="inline">{{ item.condonacion_mora|yesno:"Sí,No" }}</dd></div>
+                        {% if item.review_reason %}
+                        <div class="sm:col-span-2 lg:col-span-3"><dt class="inline text-gray-500">Motivo:</dt> <dd class="inline">{{ item.review_reason }}</dd></div>
+                        {% endif %}
+                        {% if item.alerts %}
+                        <div class="sm:col-span-2 lg:col-span-3">
+                            <dt class="text-gray-500">Alertas de validación:</dt>
+                            <dd><ul class="list-disc pl-5">{% for alert in item.alerts %}<li>{{ alert.message }}</li>{% endfor %}</ul></dd>
+                        </div>
+                        {% endif %}
+                        {% if actions.delete and not item.can_delete %}
+                        <div class="sm:col-span-2 lg:col-span-3 text-gray-500">{{ item.delete_block_reason }}</div>
+                        {% endif %}
+                        <div class="sm:col-span-2 lg:col-span-3 pt-1">
+                            <a href="{% url 'finance:receipt_request_detail' item.external_request_id %}" class="link link-primary text-sm">Abrir detalle completo</a>
+                        </div>
+                    </dl>
+                </details>
+            </li>
+            {% empty %}
+            <li class="py-12 text-center">
+                {% if filters_active %}
+                <p class="text-gray-700 font-medium">Ninguna solicitud coincide con los filtros.</p>
+                <p class="text-sm text-gray-500 mt-1">Revisa la búsqueda o <a href="{% url 'finance:receipt_request_list' %}" class="link">limpia los filtros</a>.</p>
+                {% else %}
+                <p class="text-gray-700 font-medium">No hay solicitudes registradas.</p>
+                <p class="text-sm text-gray-500 mt-1">Las solicitudes nuevas de asesores y tesorería aparecen aquí.</p>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% include "partials/pagination.html" with page_obj=page_obj label="solicitudes" %}
     </div>
 </div>
+
+{{ methods_by_project|json_script:"payment-methods-data" }}
+{% include "finance/partials/receipt_request_action_dialogs.html" with next_url=request.get_full_path %}
 
 <dialog id="create_request_modal" class="modal">
     <div class="modal-box max-w-3xl">

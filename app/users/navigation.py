@@ -131,7 +131,7 @@ def _badge_value(badge, user):
         from finance.models import TreasuryReceiptRequestState
 
         qs = TreasuryReceiptRequestState.objects.exclude(
-            status=TreasuryReceiptRequestState.Status.RECEIPT_CREATED
+            status__in=TreasuryReceiptRequestState.CLOSED_STATUSES
         )
         if not _is_elevated(user):
             qs = qs.filter(created_by=user)

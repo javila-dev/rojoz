@@ -220,7 +220,7 @@ def dashboard_view(request):
     # ── Solicitudes de recibo ─────────────────────────────────────
     if can("finance:receipt_request_list"):
         requests_qs = TreasuryReceiptRequestState.objects.exclude(
-            status=TreasuryReceiptRequestState.Status.RECEIPT_CREATED
+            status__in=TreasuryReceiptRequestState.CLOSED_STATUSES
         )
         if not sees_all_sales:
             requests_qs = requests_qs.filter(created_by=user)
