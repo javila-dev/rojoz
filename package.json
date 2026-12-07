@@ -1,0 +1,12 @@
+{
+  "name": "rojoz-css",
+  "private": true,
+  "description": "Compila el CSS de Tailwind que sirve Django desde app/static/css/tailwind.css",
+  "scripts": {
+    "build:css": "tailwindcss -i ./app/static/css/input.css -o ./app/static/css/tailwind.css --minify",
+    "watch:css": "tailwindcss -i ./app/static/css/input.css -o ./app/static/css/tailwind.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}

@@ -17,6 +17,10 @@ env/
 # Static compilado (Whitenoise)
 app/staticfiles/
 
+# CSS de Tailwind compilado (se genera con `npm run build:css` y en el Dockerfile)
+app/static/css/tailwind.css
+node_modules/
+
 # Media local (por si existe)
 app/media/
 

@@ -9,7 +9,7 @@
 
     <!-- TailwindCSS + DaisyUI via CDN (Desarrollo) -->
     <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.14/dist/full.min.css" rel="stylesheet" type="text/css" />
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="{% static 'css/tailwind.css' %}" rel="stylesheet" type="text/css" />
 
     <!-- Tipografías -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,43 +20,6 @@
     <!-- HTMX -->
     <script src="https://unpkg.com/htmx.org@2.0.4"></script>
 
-    <!-- Configuración inline de Tailwind -->
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
-                        brand: ['"Playfair Display"', 'Georgia', 'serif'],
-                    },
-                    colors: {
-                        // Paleta corporativa Rojoz
-                        'rojoz': {
-                            50: '#fef2f2',
-                            100: '#fee2e2',
-                            200: '#fecaca',
-                            300: '#fca5a5',
-                            400: '#f87171',
-                            500: '#C4574E',  // Rojo quemado principal
-                            600: '#A0372A',  // Rojo corporativo
-                            700: '#7A2518',  // Rojo oscuro
-                            800: '#5a1a0f',
-                            900: '#3d100a',
-                        },
-                        ink: "#1f2937",
-                        mist: "#f9fafb",
-                        charcoal: "#2b2d31",
-                        warm: "#fef7f5"
-                    },
-                    backgroundImage: {
-                        "soft-wash": "linear-gradient(135deg, #fef7f5 0%, #ffffff 35%, #f9fafb 100%)",
-                        "brand-gradient": "linear-gradient(135deg, #A0372A 0%, #C4574E 100%)",
-                        "brand-subtle": "linear-gradient(135deg, rgba(160,55,42,0.03) 0%, rgba(196,87,78,0.06) 100%)"
-                    }
-                }
-            }
-        }
-    </script>
 
     <!-- Color primario de daisyUI = rojo Rojoz (en <head> para evitar el destello del morado por defecto) -->
     <style>

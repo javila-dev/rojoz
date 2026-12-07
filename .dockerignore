@@ -1,0 +1,9 @@
+.git
+node_modules
+app/staticfiles
+app/.codegraph
+app/.cursor
+app/.claude
+.env
+.env.*
+*.dump

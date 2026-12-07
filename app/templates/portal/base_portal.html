@@ -8,33 +8,13 @@
     <link rel="icon" type="image/png" href="https://s3.2asoft.tech/construccion-media-public/document_assets/logo rojoz.png">
 
     <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.14/dist/full.min.css" rel="stylesheet" type="text/css" />
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="{% static 'css/tailwind.css' %}" rel="stylesheet" type="text/css" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/remixicon@4.6.0/fonts/remixicon.css" rel="stylesheet" />
 
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        'rojoz': {
-                            50: '#fef2f2', 100: '#fee2e2', 200: '#fecaca', 300: '#fca5a5',
-                            400: '#f87171', 500: '#C4574E', 600: '#A0372A', 700: '#7A2518',
-                            800: '#5a1a0f', 900: '#3d100a',
-                        },
-                        ink: "#1f2937", mist: "#f9fafb", warm: "#fef7f5"
-                    },
-                    backgroundImage: {
-                        "soft-wash": "linear-gradient(135deg, #fef7f5 0%, #ffffff 35%, #f9fafb 100%)",
-                        "brand-gradient": "linear-gradient(135deg, #A0372A 0%, #C4574E 100%)",
-                    }
-                }
-            }
-        }
-    </script>
     {% block extra_head %}{% endblock %}
 </head>
 <body class="bg-soft-wash text-ink min-h-screen" style="font-family: 'Inter', system-ui, sans-serif;">
