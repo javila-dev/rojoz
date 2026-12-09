@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django import forms
+from django.db.models import Q
 
 from .models import Project, HouseType, FinishCategory, FinishOption, HouseTypeFinish
 
@@ -137,7 +138,13 @@ class FinishOptionForm(forms.ModelForm):
             project = self.instance.category.project
         self.project = project
         if project is not None:
-            self.fields["category"].queryset = FinishCategory.objects.filter(project=project).order_by("order", "name")
+            # Solo categorías activas (y la actual, si se edita una opción de una categoría inactiva)
+            active_categories = Q(is_active=True)
+            if self.instance and self.instance.category_id:
+                active_categories |= Q(pk=self.instance.category_id)
+            self.fields["category"].queryset = (
+                FinishCategory.objects.filter(project=project).filter(active_categories).order_by("order", "name")
+            )
             self.fields["category"].empty_label = "Elige una categoría"
             self.fields["category"].label_from_instance = lambda category: category.name
             house_types = HouseType.objects.filter(project=project).order_by("name")

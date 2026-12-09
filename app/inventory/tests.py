@@ -278,3 +278,19 @@ class HideInactiveTests(BaseAppTestCase):
         response = self.client.get(url, {"inactivos": "1"})
         self.assertCountEqual(response.context["options"], [self.ceramica, self.retirada, self.huerfana])
         self.assertContains(response, "(categoría inactiva)")
+
+
+class FinishOptionFormCategoryTests(BaseAppTestCase):
+    def test_category_dropdown_hides_inactive_except_current(self):
+        from inventory.forms import FinishOptionForm
+
+        project = Factory.project(name="Proyecto Desplegable")
+        active = FinishCategory.objects.create(project=project, name="Pisos")
+        inactive = FinishCategory.objects.create(project=project, name="Viejos", is_active=False)
+
+        form = FinishOptionForm(project=project)
+        self.assertEqual(list(form.fields["category"].queryset), [active])
+
+        option = FinishOption.objects.create(category=inactive, name="Antigua", price=Decimal("0"))
+        form = FinishOptionForm(instance=option, project=project)
+        self.assertCountEqual(form.fields["category"].queryset, [active, inactive])

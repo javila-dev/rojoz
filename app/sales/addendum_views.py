@@ -85,7 +85,7 @@ def _finish_catalog(project, house_type=None):
     El precio sugerido es el de la casa del contrato cuando esa casa ofrece el
     acabado; si no, el del catálogo.
     """
-    options = FinishOption.objects.filter(category__project=project, is_active=True)
+    options = FinishOption.objects.filter(category__project=project, is_active=True, category__is_active=True)
     prices = house_type.finish_prices() if house_type else {}
     return {
         str(option.pk): {

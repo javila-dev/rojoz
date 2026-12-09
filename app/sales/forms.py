@@ -2,6 +2,7 @@ import hashlib
 from decimal import Decimal
 
 from django import forms
+from django.db.models import Q
 
 from core.normalization import normalize_document_number, normalize_person_name
 from inventory.models import FinishOption
@@ -192,8 +193,14 @@ class SaleAddendumItemForm(forms.ModelForm):
         field.empty_label = "Escribir a mano"
         queryset = FinishOption.objects.none()
         if project is not None:
+            # Acabados vendibles: activos y de categoría activa. Se conserva el
+            # que ya tenga la línea, para poder editar actas antiguas.
+            available = Q(is_active=True, category__is_active=True)
+            if self.instance and self.instance.finish_id:
+                available |= Q(pk=self.instance.finish_id)
             queryset = (
-                FinishOption.objects.filter(category__project=project, is_active=True)
+                FinishOption.objects.filter(category__project=project)
+                .filter(available)
                 .select_related("category")
                 .order_by("category__order", "name")
             )

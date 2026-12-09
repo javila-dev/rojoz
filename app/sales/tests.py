@@ -1607,3 +1607,23 @@ class ContractFreezeTests(BaseAppTestCase):
         self.sale.refresh_from_db()
         self.assertTrue(self.sale.contract_pdf)
         self.assertTrue(self.sale.pagare_pdf)
+
+
+class AddendumFinishDropdownTests(BaseAppTestCase):
+    def test_addendum_items_hide_finishes_of_inactive_categories(self):
+        from sales.forms import SaleAddendumItemForm
+
+        project = Factory.project(name="Proyecto Actas Desplegable")
+        active = FinishCategory.objects.create(project=project, name="Pisos")
+        inactive = FinishCategory.objects.create(project=project, name="Viejos", is_active=False)
+        sellable = FinishOption.objects.create(category=active, name="Porcelanato", price=Decimal("1"))
+        retired = FinishOption.objects.create(category=active, name="Retirado", price=Decimal("1"), is_active=False)
+        orphan = FinishOption.objects.create(category=inactive, name="Huerfano", price=Decimal("1"))
+
+        form = SaleAddendumItemForm(project=project)
+        self.assertEqual(list(form.fields["finish"].queryset), [sellable])
+
+        from sales.addendum_views import _finish_catalog
+        self.assertEqual(set(_finish_catalog(project)), {str(sellable.pk)})
+        self.assertNotIn(str(retired.pk), _finish_catalog(project))
+        self.assertNotIn(str(orphan.pk), _finish_catalog(project))
