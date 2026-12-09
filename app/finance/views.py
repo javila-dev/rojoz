@@ -19,7 +19,7 @@ from weasyprint import HTML
 
 from django.contrib.auth.decorators import login_required
 
-from core.listing import paginate, parse_date, search
+from core.listing import hide_inactive, paginate, parse_date, search
 from users.models import User, RoleCode
 from users.permissions import user_has_permission
 from sales.models import Sale, SaleLog
@@ -113,7 +113,7 @@ def _is_active_filter(value):
     return {"activo": True, "inactivo": False}.get((value or "").strip())
 
 
-def _catalog_listing(request, queryset, search_fields, *, with_estado=False):
+def _catalog_listing(request, queryset, search_fields, *, with_estado=False, toggle_inactive=False):
     """Filtro ``q`` (+ ``estado`` activo/inactivo opcional) y paginación para catálogos.
 
     Devuelve el contexto común: página, búsqueda, estado, si hay filtros activos
@@ -122,6 +122,10 @@ def _catalog_listing(request, queryset, search_fields, *, with_estado=False):
     total_count = queryset.count()
     query = (request.GET.get("q") or "").strip()
     estado = ""
+    inactive_ctx = {}
+    if toggle_inactive:
+        # Por defecto solo los activos; ?inactivos=1 los muestra todos
+        queryset, inactive_ctx = hide_inactive(request, queryset)
     if with_estado:
         is_active = _is_active_filter(request.GET.get("estado"))
         if is_active is not None:
@@ -135,6 +139,7 @@ def _catalog_listing(request, queryset, search_fields, *, with_estado=False):
         "estado": estado,
         "filters_active": bool(query or estado),
         "total_count": total_count,
+        **inactive_ctx,
     }
 
 
@@ -650,7 +655,7 @@ def advisor_edit(request, pk):
 
 def commission_role_list(request):
     roles = CommissionRole.objects.all().order_by("name")
-    listing = _catalog_listing(request, roles, ["name", "description"], with_estado=True)
+    listing = _catalog_listing(request, roles, ["name", "description"], toggle_inactive=True)
     return render(
         request,
         "finance/commission_role_list.html",
@@ -1202,7 +1207,7 @@ def project_commission_role_delete(request, project_id, pk):
 def payment_method_list(request, project_id):
     project = get_object_or_404(Project, pk=project_id)
     methods = PaymentMethod.objects.filter(project=project).order_by("name")
-    listing = _catalog_listing(request, methods, ["name"], with_estado=True)
+    listing = _catalog_listing(request, methods, ["name"], toggle_inactive=True)
     return render(
         request,
         "finance/payment_method_list.html",

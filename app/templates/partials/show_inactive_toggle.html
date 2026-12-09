@@ -1,0 +1,9 @@
+{% comment %}
+Interruptor "Mostrar inactivos" para los formularios de filtro (GET).
+Contexto: show_inactive, hidden_inactive (ver core.listing.hide_inactive).
+{% endcomment %}
+<label class="flex items-center gap-2 cursor-pointer whitespace-nowrap text-sm text-gray-600 sm:px-1">
+    <input type="checkbox" name="inactivos" value="1" class="toggle toggle-sm"
+           {% if show_inactive %}checked{% endif %} onchange="this.form.submit()">
+    <span>Mostrar inactivos{% if not show_inactive and hidden_inactive %} <span class="text-gray-400">({{ hidden_inactive }})</span>{% endif %}</span>
+</label>

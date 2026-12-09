@@ -2,10 +2,10 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Count, Prefetch
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import render, redirect, get_object_or_404
 
-from core.listing import paginate, search
+from core.listing import hide_inactive, paginate, search
 
 from . import finishes
 from .forms import ProjectSettingsForm, HouseTypeForm, FinishCategoryForm, FinishOptionForm
@@ -224,12 +224,8 @@ def finish_category_list(request, project_id):
     else:
         form = FinishCategoryForm()
 
-    estado = (request.GET.get("estado") or "").strip()
-    if estado in ("activa", "inactiva"):
-        categories = categories.filter(is_active=(estado == "activa"))
-    else:
-        estado = ""
-    listing = _listing_context(request, categories, ["name"], extra_active=bool(estado))
+    categories, inactive_ctx = hide_inactive(request, categories)
+    listing = _listing_context(request, categories, ["name"])
     return render(
         request,
         "inventory/finish_category_list.html",
@@ -237,7 +233,7 @@ def finish_category_list(request, project_id):
             "project": project,
             "categories": listing["page_obj"].object_list,
             "form": form,
-            "estado": estado,
+            **inactive_ctx,
             **listing,
         },
     )
@@ -295,7 +291,16 @@ def finish_option_list(request, project_id):
     else:
         form = FinishOptionForm(project=project)
 
-    categories = list(project.finish_categories.all().order_by("order", "name"))
+    # Una opción cuenta como inactiva si ella o su categoría están inactivas
+    options, inactive_ctx = hide_inactive(
+        request,
+        options,
+        Q(is_active=True) & (Q(category__isnull=True) | Q(category__is_active=True)),
+    )
+    categories = project.finish_categories.all().order_by("order", "name")
+    if not inactive_ctx["show_inactive"]:
+        categories = categories.filter(is_active=True)
+    categories = list(categories)
     try:
         category_id = int(request.GET.get("categoria") or 0)
     except ValueError:
@@ -315,6 +320,7 @@ def finish_option_list(request, project_id):
             "form": form,
             "categories": categories,
             "category": category,
+            **inactive_ctx,
             **listing,
         },
     )

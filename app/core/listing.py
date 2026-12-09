@@ -43,3 +43,19 @@ def parse_date(value):
         return date.fromisoformat((value or "").strip())
     except ValueError:
         return None
+
+
+def hide_inactive(request, queryset, active=None):
+    """Oculta los registros inactivos salvo que se pida ``?inactivos=1``.
+
+    ``active`` es la condición de "activo" (por defecto ``is_active=True``).
+    Devuelve el queryset y el contexto para ``partials/show_inactive_toggle.html``:
+    si se muestran los inactivos y cuántos quedaron ocultos.
+    """
+    active = active if active is not None else Q(is_active=True)
+    show_inactive = request.GET.get("inactivos") == "1"
+    hidden_inactive = 0
+    if not show_inactive:
+        hidden_inactive = queryset.exclude(active).count()
+        queryset = queryset.filter(active)
+    return queryset, {"show_inactive": show_inactive, "hidden_inactive": hidden_inactive}

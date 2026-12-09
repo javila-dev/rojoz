@@ -13,12 +13,6 @@
     </div>
 
     <form method="get" class="flex flex-col md:flex-row gap-2 md:items-center" role="search">
-        <label class="sr-only" for="filter-estado">Estado</label>
-        <select id="filter-estado" name="estado" class="select select-bordered select-sm md:w-48" onchange="this.form.submit()">
-            <option value="">Todos los estados</option>
-            <option value="activo"{% if estado == "activo" %} selected{% endif %}>Activos</option>
-            <option value="inactivo"{% if estado == "inactivo" %} selected{% endif %}>Inactivos</option>
-        </select>
         <div class="relative flex-1">
             <label class="sr-only" for="filter-q">Buscar</label>
             <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true"></i>
@@ -26,6 +20,7 @@
                    class="input input-bordered input-sm w-full pl-9">
         </div>
         <button type="submit" class="btn btn-sm btn-neutral-elegant">Buscar</button>
+        {% include "partials/show_inactive_toggle.html" %}
         {% if filters_active %}
         <a href="{% url 'finance:commission_role_list' %}" class="btn btn-sm btn-ghost text-gray-600">Limpiar</a>
         {% endif %}
@@ -45,7 +40,7 @@
                     </thead>
                     <tbody>
                         {% for role in roles %}
-                        <tr>
+                        <tr{% if not role.is_active %} class="text-gray-400"{% endif %}>
                             <td class="font-semibold">{{ role.name }}</td>
                             <td>{{ role.description|default:"—" }}</td>
                             <td>{% if role.is_active %}Sí{% else %}No{% endif %}</td>
@@ -60,6 +55,9 @@
                                 {% if filters_active %}
                                 <p class="text-gray-700 font-medium">Ningún cargo coincide con los filtros.</p>
                                 <p class="text-sm text-gray-500 mt-1">Revisa la búsqueda o <a href="{% url 'finance:commission_role_list' %}" class="link">limpia los filtros</a>.</p>
+                                {% elif hidden_inactive %}
+                                <p class="text-gray-700 font-medium">Todos los cargos están inactivos.</p>
+                                <p class="text-sm text-gray-500 mt-1">Activa «Mostrar inactivos» para verlos.</p>
                                 {% else %}
                                 <p class="text-gray-700 font-medium">No hay cargos registrados.</p>
                                 <p class="text-sm text-gray-500 mt-1">Crea el primero con “Nuevo cargo”.</p>

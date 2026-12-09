@@ -18,7 +18,7 @@
         <div class="lg:col-span-2 card bg-white border border-gray-200 shadow-sm">
             <div class="card-body">
                 <h2 class="card-title">Listado</h2>
-                <form method="get" class="flex flex-col sm:flex-row gap-2 sm:items-center mt-2" role="search">
+                <form method="get" class="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:items-center mt-2" role="search">
                     <label class="sr-only" for="filter-categoria">Categoría</label>
                     <select id="filter-categoria" name="categoria" class="select select-bordered select-sm sm:w-48" onchange="this.form.submit()">
                         <option value="">Todas las categorías</option>
@@ -26,13 +26,14 @@
                         <option value="{{ c.pk }}"{% if category and c.pk == category.pk %} selected{% endif %}>{{ c.name }}</option>
                         {% endfor %}
                     </select>
-                    <div class="relative flex-1">
+                    <div class="relative flex-1 sm:min-w-[12rem]">
                         <label class="sr-only" for="filter-q">Buscar</label>
                         <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true"></i>
                         <input id="filter-q" type="search" name="q" value="{{ query }}" placeholder="Buscar por nombre o unidad"
                                class="input input-bordered input-sm w-full pl-9">
                     </div>
                     <button type="submit" class="btn btn-sm btn-neutral-elegant">Buscar</button>
+                    {% include "partials/show_inactive_toggle.html" %}
                     {% if filters_active %}
                     <a href="{% url 'inventory:finish_option_list' project.id %}" class="btn btn-sm btn-ghost text-gray-600">Limpiar</a>
                     {% endif %}
@@ -51,9 +52,9 @@
                         </thead>
                         <tbody>
                             {% for option in options %}
-                            <tr>
+                            <tr{% if not option.is_active or option.category and not option.category.is_active %} class="text-gray-400"{% endif %}>
                                 <td class="font-semibold">{{ option.name }}{% if option.is_included %} <span class="badge badge-success badge-sm">incluida</span>{% endif %}</td>
-                                <td>{{ option.category.name }}</td>
+                                <td>{{ option.category.name }}{% if option.category and not option.category.is_active %} <span class="text-xs">(categoría inactiva)</span>{% endif %}</td>
                                 <td>{{ option.unit|default:"—" }}</td>
                                 <td>${{ option.price|floatformat:0|intcomma }}</td>
                                 <td>
@@ -74,6 +75,8 @@
                                     {% if filters_active %}
                                     <p class="text-gray-700 font-medium">Ninguna opción coincide con los filtros.</p>
                                     <p class="text-sm text-gray-500 mt-1">Revisa la búsqueda o <a href="{% url 'inventory:finish_option_list' project.id %}" class="link">limpia los filtros</a>.</p>
+                                    {% elif hidden_inactive %}
+                                    <p class="text-gray-500">Todos los acabados están inactivos. Activa «Mostrar inactivos» para verlos.</p>
                                     {% else %}
                                     <p class="text-gray-500">No hay opciones.</p>
                                     {% endif %}

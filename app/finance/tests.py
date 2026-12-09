@@ -1454,3 +1454,23 @@ class SaleAddendumTreasuryAPITests(BaseAppTestCase):
         item = next(i for i in items if i["id"] == "sol-pend-ad")
         self.assertEqual(item["destino"], "adicional")
         self.assertEqual(item["acta_id"], self.addendum.pk)
+
+
+class FinanceCatalogInactiveToggleTests(BaseAppTestCase):
+    def setUp(self):
+        self.user = self.make_user(role=RoleCode.ADMIN, username="fin_inactivos")
+        self.login_as(self.user)
+        self.grant_permissions(RoleCode.ADMIN, ["finance:payment_method_list"])
+
+    def test_payment_methods_hide_inactive_unless_toggled(self):
+        project = Factory.project()
+        active = Factory.payment_method(project=project, name="Transferencia")
+        inactive = Factory.payment_method(project=project, name="Cheque", is_active=False)
+        url = reverse("finance:payment_method_list", kwargs={"project_id": project.pk})
+
+        response = self.client.get(url)
+        self.assertEqual(list(response.context["methods"]), [active])
+        self.assertEqual(response.context["hidden_inactive"], 1)
+
+        response = self.client.get(url, {"inactivos": "1"})
+        self.assertCountEqual(response.context["methods"], [active, inactive])

@@ -238,3 +238,43 @@ class InventoryListFilterTests(BaseAppTestCase):
         response = self.client.get(url, {"categoria": foreign.pk})
         self.assertIsNone(response.context["category"])
         self.assertEqual(len(response.context["options"]), 2)
+
+
+class HideInactiveTests(BaseAppTestCase):
+    """Las tablas de configuración ocultan lo inactivo salvo con el interruptor."""
+
+    def setUp(self):
+        self.project = Factory.project(name="Proyecto Inactivos")
+        self.user = self.make_user(role=RoleCode.GERENTE, username="inv_inactivos")
+        self.login_as(self.user)
+        self.grant_permissions(
+            RoleCode.GERENTE, ["inventory:finish_category_list", "inventory:finish_option_list"]
+        )
+        self.pisos = FinishCategory.objects.create(project=self.project, name="Pisos")
+        self.viejos = FinishCategory.objects.create(project=self.project, name="Viejos", is_active=False)
+        self.ceramica = FinishOption.objects.create(category=self.pisos, name="Ceramica", price=Decimal("0"))
+        self.retirada = FinishOption.objects.create(
+            category=self.pisos, name="Retirada", price=Decimal("0"), is_active=False
+        )
+        self.huerfana = FinishOption.objects.create(category=self.viejos, name="Huerfana", price=Decimal("0"))
+
+    def test_categories_hide_inactive_by_default(self):
+        url = reverse("inventory:finish_category_list", kwargs={"project_id": self.project.id})
+        response = self.client.get(url)
+        self.assertEqual(list(response.context["categories"]), [self.pisos])
+        self.assertEqual(response.context["hidden_inactive"], 1)
+        self.assertContains(response, "Mostrar inactivos")
+
+        response = self.client.get(url, {"inactivos": "1"})
+        self.assertCountEqual(response.context["categories"], [self.pisos, self.viejos])
+
+    def test_options_hide_inactive_and_options_of_inactive_categories(self):
+        url = reverse("inventory:finish_option_list", kwargs={"project_id": self.project.id})
+        response = self.client.get(url)
+        self.assertEqual(list(response.context["options"]), [self.ceramica])
+        self.assertEqual(response.context["hidden_inactive"], 2)
+        self.assertEqual(response.context["categories"], [self.pisos])
+
+        response = self.client.get(url, {"inactivos": "1"})
+        self.assertCountEqual(response.context["options"], [self.ceramica, self.retirada, self.huerfana])
+        self.assertContains(response, "(categoría inactiva)")
