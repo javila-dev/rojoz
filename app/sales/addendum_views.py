@@ -79,13 +79,18 @@ def _items_total(formset):
     return total.quantize(Decimal("0.01"))
 
 
-def _finish_catalog(project):
-    """Acabados activos del proyecto para autocompletar las líneas del acta."""
+def _finish_catalog(project, house_type=None):
+    """Acabados activos del proyecto para autocompletar las líneas del acta.
+
+    El precio sugerido es el de la casa del contrato cuando esa casa ofrece el
+    acabado; si no, el del catálogo.
+    """
     options = FinishOption.objects.filter(category__project=project, is_active=True)
+    prices = house_type.finish_prices() if house_type else {}
     return {
         str(option.pk): {
             "name": option.name,
-            "price": str((option.price or Decimal("0")).quantize(Decimal("1"))),
+            "price": str((prices.get(option.pk, option.price) or Decimal("0")).quantize(Decimal("1"))),
             "unit": option.unit or "",
         }
         for option in options
@@ -110,7 +115,7 @@ def _render_form(request, sale, addendum, form, formset):
             "addendum": addendum,
             "form": form,
             "formset": formset,
-            "finish_catalog": _finish_catalog(sale.project),
+            "finish_catalog": _finish_catalog(sale.project, sale.house_type),
             "is_new": is_new,
             "number": _next_addendum_number(sale) if is_new else addendum.number,
             "parties": sale.parties.all(),
@@ -285,7 +290,19 @@ def addendum_sign(request, pk, addendum_id):
             request,
             f"Acta No. {addendum.number} firmada. Sus cuotas ya están en el cronograma del contrato.",
         )
+        _freeze_signed_addendum(request, sale, addendum)
     return redirect("sales:addendum_detail", pk=sale.pk, addendum_id=addendum.pk)
+
+
+def _freeze_signed_addendum(request, sale, addendum):
+    """Guarda el acta tal como quedó al firmarla (si hay plantilla)."""
+    from .freeze import addendum_pdf_bytes
+
+    addendum.sale = sale
+    try:
+        addendum_pdf_bytes(addendum, render_addendum_pdf, request)
+    except Http404:
+        pass  # Sin plantilla: no hay acta generada que guardar.
 
 
 def addendum_annul(request, pk, addendum_id):
@@ -333,14 +350,11 @@ def _addendum_template(project_name):
     raise Http404("Plantilla de acta de adicional no encontrada")
 
 
-def addendum_pdf(request, pk, addendum_id):
+def render_addendum_pdf(addendum, request=None):
+    from .freeze import contract_data
     from .views import _normalize_asset_urls
 
-    sale = _get_sale(pk)
-    addendum = _get_addendum(sale, addendum_id)
-    if addendum.status == SaleAddendum.Status.ANNULLED:
-        raise Http404("El acta está anulada.")
-
+    sale = addendum.sale
     schedule_items = list(addendum.schedule_items.order_by("n", "fecha"))
     if schedule_items:
         cuotas = [
@@ -357,7 +371,8 @@ def addendum_pdf(request, pk, addendum_id):
     context = {
         "venta": sale,
         "proyecto": sale.project,
-        "clientes": sale.parties.all(),
+        # Terceros y tipo de casa como quedaron al aprobar el contrato
+        "clientes": contract_data(sale).clientes,
         "acta": addendum,
         "items": addendum.items.all(),
         "cuotas": cuotas,
@@ -367,7 +382,20 @@ def addendum_pdf(request, pk, addendum_id):
 
     buffer = BytesIO()
     HTML(string=html_content, base_url=str(base_dir)).write_pdf(target=buffer)
+    return buffer.getvalue()
+
+
+def addendum_pdf(request, pk, addendum_id):
+    from .freeze import addendum_pdf_bytes
+
+    sale = _get_sale(pk)
+    addendum = _get_addendum(sale, addendum_id)
+    if addendum.status == SaleAddendum.Status.ANNULLED:
+        raise Http404("El acta está anulada.")
+    addendum.sale = sale
+
+    content = addendum_pdf_bytes(addendum, render_addendum_pdf, request)
     filename = f"acta-adicional-{addendum.code}.pdf"
-    response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+    response = HttpResponse(content, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response

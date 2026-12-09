@@ -17,37 +17,7 @@
         <div class="card-body space-y-4">
             <form method="post" class="space-y-3">
                 {% csrf_token %}
-                {{ form.non_field_errors }}
-                <div>
-                    <label class="label"><span class="label-text">Categoría</span></label>
-                    {{ form.category }}
-                </div>
-                <div>
-                    <label class="label"><span class="label-text">Nombre</span></label>
-                    {{ form.name }}
-                </div>
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="label"><span class="label-text">Precio</span></label>
-                        {{ form.price }}
-                    </div>
-                    <div>
-                        <label class="label"><span class="label-text">Unidad</span></label>
-                        {{ form.unit }}
-                    </div>
-                </div>
-                <div>
-                    <label class="label"><span class="label-text">Máximo por unidad</span></label>
-                    {{ form.max_value_per_unit }}
-                </div>
-                <div>
-                    <label class="label"><span class="label-text">Descripción</span></label>
-                    {{ form.description }}
-                </div>
-                <div class="flex items-center gap-2">
-                    {{ form.is_active }}
-                    <span class="text-sm text-gray-700">Activo</span>
-                </div>
+                {% include "inventory/partials/finish_option_fields.html" %}
                 <button type="submit" class="btn btn-neutral-elegant w-full">Guardar cambios</button>
             </form>
         </div>

@@ -29,7 +29,7 @@
                 {% endif %}
             </div>
             <p class="text-gray-500 text-sm mt-1">
-                {{ sale.house_type.name }}
+                {{ sale.house_type_label }}
                 {% if sale.contract_number %} &middot; Contrato #{{ sale.contract_number }}{% endif %}
                 &middot; Creado {{ sale.date_created|date:"d M Y" }}
             </p>
@@ -74,12 +74,12 @@
                 {% endif %}
                 <div>
                     <p class="text-xs text-gray-400 uppercase tracking-wide">Tipo vivienda</p>
-                    <p class="text-sm font-semibold text-gray-800 mt-0.5">{{ sale.house_type.name }}</p>
+                    <p class="text-sm font-semibold text-gray-800 mt-0.5">{{ sale.house_type_label }}</p>
                 </div>
-                {% if sale.house_type.area %}
+                {% if sale.house_area %}
                 <div>
                     <p class="text-xs text-gray-400 uppercase tracking-wide">Area</p>
-                    <p class="text-sm font-semibold text-gray-800 mt-0.5">{{ sale.house_type.area }} m&sup2;</p>
+                    <p class="text-sm font-semibold text-gray-800 mt-0.5">{{ sale.house_area }} m&sup2;</p>
                 </div>
                 {% endif %}
             </div>
@@ -137,7 +137,7 @@
                 <tbody>
                     {% for sf in finishes %}
                     <tr>
-                        <td>{{ sf.finish.name }}</td>
+                        <td>{{ sf.label }}</td>
                         <td class="text-right font-semibold">${{ sf.price_snapshot|floatformat:0|intcomma }}</td>
                     </tr>
                     {% endfor %}

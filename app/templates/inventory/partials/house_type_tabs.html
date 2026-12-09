@@ -1,0 +1,8 @@
+<nav class="flex gap-1 border-b border-gray-200" aria-label="Secciones del tipo de casa">
+    <a href="{% url 'inventory:house_type_edit' project.id house_type.id %}"
+       class="px-4 py-2 -mb-px border-b-2 text-sm {% if active == 'general' %}border-rojoz-600 text-gray-900 font-semibold{% else %}border-transparent text-gray-500 hover:text-gray-800{% endif %}"
+       {% if active == 'general' %}aria-current="page"{% endif %}>Datos generales</a>
+    <a href="{% url 'inventory:house_type_finishes' project.id house_type.id %}"
+       class="px-4 py-2 -mb-px border-b-2 text-sm {% if active == 'finishes' %}border-rojoz-600 text-gray-900 font-semibold{% else %}border-transparent text-gray-500 hover:text-gray-800{% endif %}"
+       {% if active == 'finishes' %}aria-current="page"{% endif %}>Acabados</a>
+</nav>

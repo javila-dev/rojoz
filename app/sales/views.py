@@ -9,6 +9,7 @@ from django.db.models import Count, Q, Max, Sum
 from decimal import Decimal
 from contextlib import nullcontext
 import re
+from django.contrib import messages
 from django.db import transaction
 from django.http import JsonResponse, HttpResponse, FileResponse
 from django.shortcuts import get_object_or_404, render, redirect
@@ -22,6 +23,7 @@ from io import BytesIO
 from weasyprint import HTML
 
 from core.listing import paginate, search
+from inventory.finishes import finishes_total as sum_finishes, priced_options, sale_config, selection_error
 from inventory.models import Project, House, FinishCategory, FinishOption, HouseType
 from core.normalization import (
     normalize_document_number,
@@ -29,6 +31,7 @@ from core.normalization import (
     normalize_phone,
 )
 from .models import Sale, SaleFinish, PaymentPlan, PaymentSchedule, ContractParty, SaleLog, SaleDocument
+from .freeze import capture_snapshot, contract_data, freeze_documents, frozen_pdf
 from .forms import ContractPartyForm, SaleDocumentForm
 from users.models import IntegrationSettings, RoleCode
 from finance.models import SaleCommissionScale
@@ -464,61 +467,62 @@ def contract_detail(request, pk):
     return render(request, "sales/contract_detail.html", context)
 
 
-def contract_schedule_pdf(request, pk):
-    contract = get_object_or_404(
-        Sale.objects.select_related("project", "payment_plan")
-        .prefetch_related("parties", "payment_plan__schedule_items"),
-        pk=pk,
-    )
-    payment_plan = getattr(contract, "payment_plan", None)
-    if not payment_plan:
-        raise Http404("El contrato no tiene plan de pago.")
-
-    schedule_items = payment_plan.contract_items()
-    parties = contract.parties.all()
-    context = {
-        "contract": contract,
-        "project": contract.project,
-        "parties": parties,
-        "schedule_items": schedule_items,
-    }
-    html_content = render_to_string("sales/contract_schedule_pdf.html", context)
-    buffer = BytesIO()
-    HTML(string=html_content, base_url=request.build_absolute_uri("/")).write_pdf(target=buffer)
-    buffer.seek(0)
-    filename = f"cronograma-contrato-{contract.contract_number or contract.id}.pdf"
-    response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+def _pdf_response(content, filename):
+    response = HttpResponse(content, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
 
 
-def contract_pdf(request, pk):
+def _templates_base_dir():
+    return Path(getattr(settings, "DOCUMENTS_TEMPLATES_BASE_DIR", Path(settings.BASE_DIR) / "pdf_templates"))
+
+
+def render_schedule_pdf(contract, request=None):
+    payment_plan = getattr(contract, "payment_plan", None)
+    if not payment_plan:
+        raise Http404("El contrato no tiene plan de pago.")
+
+    context = {
+        "contract": contract,
+        "project": contract.project,
+        "parties": contract_data(contract).clientes,
+        "schedule_items": payment_plan.contract_items(),
+    }
+    html_content = render_to_string("sales/contract_schedule_pdf.html", context)
+    base_url = request.build_absolute_uri("/") if request else None
+    buffer = BytesIO()
+    HTML(string=html_content, base_url=base_url).write_pdf(target=buffer)
+    return buffer.getvalue()
+
+
+def contract_schedule_pdf(request, pk):
     contract = get_object_or_404(
-        Sale.objects.select_related("project", "house_type")
-        .prefetch_related("parties", "salefinish_set__finish__category"),
+        Sale.objects.select_related("project", "house_type", "payment_plan")
+        .prefetch_related("parties", "payment_plan__schedule_items"),
         pk=pk,
     )
-    if contract.status not in [Sale.State.PENDING, Sale.State.APPROVED]:
-        raise Http404("Contrato no disponible para PDF")
+    if not getattr(contract, "payment_plan", None):
+        raise Http404("El contrato no tiene plan de pago.")
+    content = frozen_pdf(contract, "schedule_pdf", render_schedule_pdf, request)
+    return _pdf_response(content, f"cronograma-contrato-{contract.contract_number or contract.id}.pdf")
 
-    base_dir = Path(getattr(settings, "DOCUMENTS_TEMPLATES_BASE_DIR", Path(settings.BASE_DIR) / "pdf_templates"))
+
+def render_contract_pdf(contract, request=None):
+    base_dir = _templates_base_dir()
     template_path = base_dir / contract.project.name / "contrato.html"
     if not template_path.exists():
         raise Http404("Plantilla de contrato no encontrada")
 
     html_src = template_path.read_text(encoding="utf-8")
     tmpl = engines["django"].from_string(html_src)
-    fecha_inicio = datetime.now().date()
-    meses_inicio_obra = contract.project.construction_start_months or 24
-    meses_ejecucion = (contract.house_type.construction_duration_months if contract.house_type else 0) or contract.project.construction_duration_months or 6
-    meses_total = meses_inicio_obra + meses_ejecucion
+    data = contract_data(contract)
+    fecha_inicio = data.fecha_inicio
+    meses_inicio_obra = data.meses_inicio_obra
+    meses_ejecucion = data.meses_ejecucion
+    meses_total = data.meses_total
     fecha_inicio_obra = fecha_inicio + relativedelta(months=meses_inicio_obra)
     fecha_entrega = fecha_inicio + relativedelta(months=meses_total)
-    acabados = (
-        contract.salefinish_set
-        .select_related("finish__category")
-        .order_by("finish__category__order", "finish__category__name", "finish__name")
-    )
+    acabados = data.acabados
     total_acabados = sum((sf.price_snapshot or Decimal("0")) for sf in acabados)
     payment_plan = getattr(contract, "payment_plan", None)
     schedule_items = list(payment_plan.contract_items()) if payment_plan else []
@@ -556,7 +560,7 @@ def contract_pdf(request, pk):
             item.balance_contract = balance
             balance -= (item.capital or Decimal("0"))
     context = {
-        "clientes": contract.parties.all(),
+        "clientes": data.clientes,
         "venta": contract,
         "acabados": acabados,
         "total_acabados": total_acabados,
@@ -616,12 +620,41 @@ def contract_pdf(request, pk):
 
     buffer = BytesIO()
     HTML(string=html_content, base_url=str(base_dir)).write_pdf(target=buffer)
-    buffer.seek(0)
+    return buffer.getvalue()
 
-    filename = f"contrato-{contract.prefixed_contract_number or contract.id}.pdf"
-    response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
-    return response
+
+def contract_pdf(request, pk):
+    contract = get_object_or_404(
+        Sale.objects.select_related("project", "house_type", "payment_plan")
+        .prefetch_related("parties", "salefinish_set__finish__category"),
+        pk=pk,
+    )
+    if contract.status not in [Sale.State.PENDING, Sale.State.APPROVED]:
+        raise Http404("Contrato no disponible para PDF")
+    content = frozen_pdf(contract, "contract_pdf", render_contract_pdf, request)
+    return _pdf_response(content, f"contrato-{contract.prefixed_contract_number or contract.id}.pdf")
+
+
+def render_pagare_pdf(contract, request=None):
+    base_dir = _templates_base_dir()
+    template_path = base_dir / contract.project.name / "pagare.html"
+    if not template_path.exists():
+        raise Http404("Plantilla de pagaré no encontrada")
+
+    tmpl = engines["django"].from_string(template_path.read_text(encoding="utf-8"))
+    data = contract_data(contract)
+    context = {
+        "clientes": data.clientes,
+        "venta": contract,
+        "fecha_inicio": data.fecha_inicio,
+        "fecha_entrega": data.fecha_inicio + relativedelta(months=data.meses_total),
+        "meses_total": data.meses_total,
+    }
+    html_content = _normalize_asset_urls(tmpl.render(context, request=request))
+
+    buffer = BytesIO()
+    HTML(string=html_content, base_url=str(base_dir)).write_pdf(target=buffer)
+    return buffer.getvalue()
 
 
 def pagare_pdf(request, pk):
@@ -632,53 +665,39 @@ def pagare_pdf(request, pk):
     )
     if contract.status not in [Sale.State.PENDING, Sale.State.APPROVED]:
         raise Http404("Contrato no disponible para PDF")
-
-    base_dir = Path(getattr(settings, "DOCUMENTS_TEMPLATES_BASE_DIR", Path(settings.BASE_DIR) / "pdf_templates"))
-    template_path = base_dir / contract.project.name / "pagare.html"
-    if not template_path.exists():
-        raise Http404("Plantilla de pagaré no encontrada")
-
-    html_src = template_path.read_text(encoding="utf-8")
-    tmpl = engines["django"].from_string(html_src)
-    fecha_inicio = datetime.now().date()
-    meses_inicio_obra = contract.project.construction_start_months or 24
-    meses_ejecucion = (contract.house_type.construction_duration_months if contract.house_type else 0) or contract.project.construction_duration_months or 6
-    meses_total = meses_inicio_obra + meses_ejecucion
-    fecha_entrega = fecha_inicio + relativedelta(months=meses_total)
-
-    context = {
-        "clientes": contract.parties.all(),
-        "venta": contract,
-        "fecha_inicio": fecha_inicio,
-        "fecha_entrega": fecha_entrega,
-        "meses_total": meses_total,
-    }
-    html_content = tmpl.render(context, request=request)
-    html_content = _normalize_asset_urls(html_content)
-
-    buffer = BytesIO()
-    HTML(string=html_content, base_url=str(base_dir)).write_pdf(target=buffer)
-    buffer.seek(0)
-
-    filename = f"pagare-{contract.prefixed_contract_number or contract.id}.pdf"
-    response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="{filename}"'
-    return response
+    content = frozen_pdf(contract, "pagare_pdf", render_pagare_pdf, request)
+    return _pdf_response(content, f"pagare-{contract.prefixed_contract_number or contract.id}.pdf")
 
 
 def contract_approve(request, pk):
     if request.method != "POST":
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
-    contract = get_object_or_404(Sale, pk=pk)
-    contract.status = Sale.State.APPROVED
-    contract.save(update_fields=["status"])
-    SaleLog.objects.create(
-        sale=contract,
-        action=SaleLog.Action.APPROVED,
-        message="Contrato aprobado.",
-        created_by=request.user if request.user.is_authenticated else None,
-    )
+    contract = get_object_or_404(Sale.objects.select_related("project", "house_type"), pk=pk)
+    if contract.status != Sale.State.PENDING:
+        return redirect("sales:contract_detail", pk=contract.id)
+
+    with transaction.atomic():
+        contract.status = Sale.State.APPROVED
+        contract.save(update_fields=["status"])
+        capture_snapshot(contract)
+        SaleLog.objects.create(
+            sale=contract,
+            action=SaleLog.Action.APPROVED,
+            message="Contrato aprobado.",
+            created_by=request.user if request.user.is_authenticated else None,
+        )
+
+    # Los PDF se guardan fuera de la transacción: si el almacenamiento falla,
+    # se generan con los datos congelados la primera vez que se descarguen.
+    failed = freeze_documents(contract, request)
+    if failed:
+        messages.warning(
+            request,
+            "Contrato aprobado. No se pudieron guardar algunos documentos ("
+            + ", ".join(failed)
+            + "); se guardarán al descargarlos.",
+        )
     return redirect("sales:contract_detail", pk=contract.id)
 
 
@@ -1194,7 +1213,7 @@ def sale_flow_finishes(request, project_id, adjudicacion_id):
     else:
         integration_error = "Configura la URL y API Key en Integraciones para consultar adjudicaciones."
 
-    house_types = project.house_types.prefetch_related("required_finish_categories").all().order_by("name")
+    house_types = project.house_types.all().order_by("name")
     from django.db.models import Prefetch
     finish_categories = (
         FinishCategory.objects.filter(project=project, is_active=True)
@@ -1248,33 +1267,13 @@ def sale_flow_finishes(request, project_id, adjudicacion_id):
             selected_titular_ids = [tid for tid in titular_ids if str(tid) in valid_titular_ids]
             if not selected_titular_ids and not external_party_ids:
                 form_error = "Selecciona al menos un titular o un tercero externo."
-            valid_finish_ids = set(
-                FinishOption.objects.filter(
-                    id__in=finish_option_ids,
-                    category__project=project,
-                    is_active=True,
-                ).values_list("id", flat=True)
-            )
-            required_categories = (
-                selected_house_type.required_finish_categories.filter(is_active=True, options__is_active=True)
-                .distinct()
-            )
-            if required_categories:
-                selected_categories = set(
-                    FinishOption.objects.filter(id__in=valid_finish_ids).values_list("category_id", flat=True)
-                )
-                missing_required = [
-                    category.name for category in required_categories if category.id not in selected_categories
-                ]
-                if missing_required:
-                    form_error = (
-                        "Debes seleccionar al menos un acabado en las categorías obligatorias: "
-                        + ", ".join(missing_required)
-                    )
-            finishes_total = (
-                FinishOption.objects.filter(id__in=valid_finish_ids, is_active=True).aggregate(total=Sum("price")).get("total")
-                or 0
-            )
+            # Solo cuentan los acabados que esta casa ofrece, con el precio de esta casa.
+            selected_options = priced_options(selected_house_type, finish_option_ids, offered_only=True)
+            valid_finish_ids = [option.id for option in selected_options]
+            finish_error = selection_error(selected_house_type, selected_options)
+            if finish_error:
+                form_error = finish_error
+            finishes_total = sum_finishes(selected_options)
             base_price = selected_house_type.base_price or 0
             total_price = base_price + finishes_total
             digits = re.sub(r"[^\d]", "", discount_amount_raw or "")
@@ -1312,10 +1311,7 @@ def sale_flow_finishes(request, project_id, adjudicacion_id):
 
     selected_state = request.session.get(session_key, {})
     selected_house_type_id = selected_state.get("house_type_id")
-    required_category_ids_by_house_type = {
-        str(house_type.id): [str(category.id) for category in house_type.required_finish_categories.all()]
-        for house_type in house_types
-    }
+    house_type_configs = {str(house_type.id): sale_config(house_type) for house_type in house_types}
     selected_finish_ids = set(str(value) for value in selected_state.get("finish_option_ids", []))
     titular_selection_initialized = "titular_ids" in selected_state
     available_titulares = adjudicacion.get("titulares") or []
@@ -1421,7 +1417,9 @@ def sale_flow_finishes(request, project_id, adjudicacion_id):
             "house_types": house_types,
             "finish_categories": finish_categories,
             "selected_house_type_id": selected_house_type_id,
-            "required_category_ids_by_house_type": required_category_ids_by_house_type,
+            "house_type_configs": house_type_configs,
+            # Venta nueva sin acabados elegidos: las opciones incluidas vienen marcadas.
+            "preselect_included": not edit_sale_id and not selected_finish_ids,
             "selected_finish_ids": selected_finish_ids,
             "selected_titular_ids": set(selected_titular_ids),
             "titular_selection_initialized": titular_selection_initialized,
@@ -1479,12 +1477,6 @@ def sale_flow_payment(request, project_id, adjudicacion_id):
         selected_house_type = HouseType.objects.filter(
             project=project, id=selected_state.get("house_type_id")
         ).first()
-    if selected_state.get("finish_option_ids"):
-        selected_finishes = FinishOption.objects.filter(
-            id__in=selected_state.get("finish_option_ids"),
-            category__project=project,
-            is_active=True,
-        )
     if selected_state.get("titular_ids"):
         available_titulares = adjudicacion.get("titulares") or []
         selected_set = set(str(value) for value in selected_state.get("titular_ids", []))
@@ -1521,7 +1513,8 @@ def sale_flow_payment(request, project_id, adjudicacion_id):
         return redirect("sales:sale_flow_finishes", project_id=project.id, adjudicacion_id=adjudicacion_id)
 
     base_price = selected_house_type.base_price or 0
-    finishes_total = sum((option.price or 0) for option in selected_finishes)
+    selected_finishes = priced_options(selected_house_type, selected_state.get("finish_option_ids"))
+    finishes_total = sum_finishes(selected_finishes)
     discount_amount = selected_state.get("discount_amount") or 0
     total_before_discount = base_price + finishes_total
     try:
@@ -1608,18 +1601,13 @@ def sale_flow_payment_preview(request, project_id, adjudicacion_id):
         selected_house_type = HouseType.objects.filter(
             project=project, id=selected_state.get("house_type_id")
         ).first()
-    if selected_state.get("finish_option_ids"):
-        selected_finishes = FinishOption.objects.filter(
-            id__in=selected_state.get("finish_option_ids"),
-            category__project=project,
-            is_active=True,
-        )
 
     if not selected_house_type:
         return JsonResponse({"error": "No hay tipo de casa seleccionado."}, status=400)
 
     base_price = selected_house_type.base_price or 0
-    finishes_total = sum((option.price or 0) for option in selected_finishes)
+    selected_finishes = priced_options(selected_house_type, selected_state.get("finish_option_ids"))
+    finishes_total = sum_finishes(selected_finishes)
     discount_amount = selected_state.get("discount_amount") or 0
     total_before_discount = base_price + finishes_total
     try:
@@ -1714,18 +1702,13 @@ def sale_flow_payment_manual_preview(request, project_id, adjudicacion_id):
         selected_house_type = HouseType.objects.filter(
             project=project, id=selected_state.get("house_type_id")
         ).first()
-    if selected_state.get("finish_option_ids"):
-        selected_finishes = FinishOption.objects.filter(
-            id__in=selected_state.get("finish_option_ids"),
-            category__project=project,
-            is_active=True,
-        )
 
     if not selected_house_type:
         return JsonResponse({"error": "No hay tipo de casa seleccionado."}, status=400)
 
     base_price = selected_house_type.base_price or 0
-    finishes_total = sum((option.price or 0) for option in selected_finishes)
+    selected_finishes = priced_options(selected_house_type, selected_state.get("finish_option_ids"))
+    finishes_total = sum_finishes(selected_finishes)
     discount_amount = selected_state.get("discount_amount") or 0
     total_before_discount = base_price + finishes_total
     try:
@@ -1974,33 +1957,17 @@ def sale_flow_payment_confirm(request, project_id, adjudicacion_id):
                 created_by=request.user if request.user.is_authenticated else None,
             )
 
-        selected_finishes = FinishOption.objects.filter(
-            id__in=finish_ids,
-            category__project=project,
-            is_active=True,
-        )
-        selected_category_ids = set(selected_finishes.values_list("category_id", flat=True))
-        required_categories = (
-            house_type.required_finish_categories.filter(is_active=True, options__is_active=True).distinct()
-        )
-        missing_required = [category.name for category in required_categories if category.id not in selected_category_ids]
-        if missing_required:
-            return JsonResponse(
-                {
-                    "error": (
-                        "Debes seleccionar al menos un acabado en las categorías obligatorias: "
-                        + ", ".join(missing_required)
-                    )
-                },
-                status=400,
-            )
+        selected_finishes = priced_options(house_type, finish_ids)
+        finish_error = selection_error(house_type, selected_finishes)
+        if finish_error:
+            return JsonResponse({"error": finish_error}, status=400)
         SaleFinish.objects.filter(sale=sale).delete()
         SaleFinish.objects.bulk_create(
             [
                 SaleFinish(
                     sale=sale,
                     finish=option,
-                    price_snapshot=option.price,
+                    price_snapshot=option.effective_price,
                 )
                 for option in selected_finishes
             ]
@@ -2111,13 +2078,14 @@ def sale_flow_payment_confirm(request, project_id, adjudicacion_id):
         sale.parties.set(selected_parties)
 
         base_price = house_type.base_price or Decimal("0")
-        finishes_total = sum((option.price or Decimal("0")) for option in selected_finishes)
+        finishes_total = sum_finishes(selected_finishes)
         discount_amount = selected_state.get("discount_amount") or 0
         discount_decimal = Decimal(str(discount_amount or 0))
         total_before_discount = base_price + finishes_total
         sale.discount_amount = discount_decimal
         sale.final_price = max(total_before_discount - discount_decimal, Decimal("0"))
-        sale.save(update_fields=["final_price", "discount_amount"])
+        sale.house_type_base_price = base_price
+        sale.save(update_fields=["final_price", "discount_amount", "house_type_base_price"])
 
         plan, created = PaymentPlan.objects.get_or_create(
         sale=sale,

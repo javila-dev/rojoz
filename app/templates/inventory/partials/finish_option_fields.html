@@ -1,0 +1,58 @@
+{% comment %}Campos del formulario de opción de acabado (crear y editar).{% endcomment %}
+{{ form.non_field_errors }}
+<div>
+    <label class="label"><span class="label-text">Categoría</span></label>
+    {{ form.category }}
+    {{ form.category.errors }}
+</div>
+<div>
+    <label class="label"><span class="label-text">Nombre</span></label>
+    {{ form.name }}
+    {{ form.name.errors }}
+</div>
+<div class="grid grid-cols-2 gap-3">
+    <div>
+        <label class="label"><span class="label-text">Precio por defecto</span></label>
+        {{ form.price }}
+        {{ form.price.errors }}
+    </div>
+    <div>
+        <label class="label"><span class="label-text">Unidad</span></label>
+        {{ form.unit }}
+        {{ form.unit.errors }}
+    </div>
+</div>
+<p class="text-xs text-gray-500 -mt-1">Valor adicional al precio base de la casa. Cada tipo de casa puede cambiarlo en su pestaña Acabados.</p>
+<label class="flex items-start gap-3 cursor-pointer">
+    {{ form.is_included }}
+    <span>
+        <span class="text-sm text-gray-800">Incluida</span>
+        <span class="block text-xs text-gray-500">Es la opción estándar: en la venta viene marcada por defecto.</span>
+    </span>
+</label>
+{% if form.house_types.field.queryset %}
+<fieldset>
+    <legend class="label"><span class="label-text">Se ofrece en</span></legend>
+    <div class="max-h-44 overflow-y-auto rounded-lg border border-gray-200 px-3 py-2 space-y-1 text-sm">
+        {% for choice in form.house_types %}
+        <label class="flex items-center gap-2 cursor-pointer">{{ choice.tag }} {{ choice.choice_label }}</label>
+        {% endfor %}
+    </div>
+    {{ form.house_types.errors }}
+</fieldset>
+{% endif %}
+<div>
+    <label class="label"><span class="label-text">Valor tope para el contrato</span></label>
+    {{ form.max_value_per_unit }}
+    <p class="text-xs text-gray-500 mt-1">Opcional y solo informativo: se imprime en el contrato junto a la unidad (ej. $80.000 / m²).</p>
+    {{ form.max_value_per_unit.errors }}
+</div>
+<div>
+    <label class="label"><span class="label-text">Descripción</span></label>
+    {{ form.description }}
+    {{ form.description.errors }}
+</div>
+<div class="flex items-center gap-2">
+    {{ form.is_active }}
+    <span class="text-sm text-gray-700">Activo</span>
+</div>

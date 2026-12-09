@@ -109,6 +109,7 @@ PERMISSION_LABELS = {
     "inventory:project_settings": "Configurar proyecto",
     "inventory:house_type_list": "Ver tipos de casa",
     "inventory:house_type_edit": "Editar tipo de casa",
+    "inventory:house_type_finishes": "Configurar acabados del tipo de casa",
     "inventory:house_type_delete": "Eliminar tipo de casa",
     "inventory:finish_category_list": "Ver categorias de acabados",
     "inventory:finish_category_edit": "Editar categoria de acabado",

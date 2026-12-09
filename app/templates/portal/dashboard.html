@@ -38,7 +38,7 @@
                             {% endif %}
                         </div>
                         <p class="text-sm text-gray-500 mt-0.5">
-                            {{ row.sale.house_type.name }}
+                            {{ row.sale.house_type_label }}
                             {% if row.sale.contract_number %} &middot; Contrato #{{ row.sale.contract_number }}{% endif %}
                             {% if row.sale.lot_metadata.lote %} &middot; Lote {{ row.sale.lot_metadata.lote }}{% endif %}
                             {% if row.sale.lot_metadata.manzana %}, Mz {{ row.sale.lot_metadata.manzana }}{% endif %}

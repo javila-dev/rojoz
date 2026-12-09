@@ -15,6 +15,7 @@ urlpatterns = [
     # Tipos de casa
     path('proyectos/<int:project_id>/tipos-casa/', views.house_type_list, name='house_type_list'),
     path('proyectos/<int:project_id>/tipos-casa/<int:pk>/editar/', views.house_type_edit, name='house_type_edit'),
+    path('proyectos/<int:project_id>/tipos-casa/<int:pk>/acabados/', views.house_type_finishes, name='house_type_finishes'),
     path('proyectos/<int:project_id>/tipos-casa/<int:pk>/eliminar/', views.house_type_delete, name='house_type_delete'),
 
     # Categorías de acabados

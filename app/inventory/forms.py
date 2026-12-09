@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django import forms
 
-from .models import Project, HouseType, FinishCategory, FinishOption
+from .models import Project, HouseType, FinishCategory, FinishOption, HouseTypeFinish
 
 
 class ProjectSettingsForm(forms.ModelForm):
@@ -71,7 +71,6 @@ class HouseTypeForm(forms.ModelForm):
             "rooms",
             "bathrooms",
             "construction_duration_months",
-            "required_finish_categories",
         ]
         widgets = {
             "name": forms.TextInput(attrs={"class": "input input-bordered w-full"}),
@@ -81,31 +80,23 @@ class HouseTypeForm(forms.ModelForm):
             "rooms": forms.NumberInput(attrs={"class": "input input-bordered w-full"}),
             "bathrooms": forms.NumberInput(attrs={"class": "input input-bordered w-full"}),
             "construction_duration_months": forms.NumberInput(attrs={"class": "input input-bordered w-full"}),
-            "required_finish_categories": forms.CheckboxSelectMultiple(),
         }
 
     def __init__(self, *args, **kwargs):
-        project = kwargs.pop("project", None)
+        kwargs.pop("project", None)
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk and self.instance.base_price is not None:
             self.initial["base_price"] = f"{self.instance.base_price:.0f}"
-        resolved_project = project
-        if resolved_project is None and self.instance and self.instance.pk:
-            resolved_project = self.instance.project
-        if resolved_project is not None:
-            self.fields["required_finish_categories"].queryset = (
-                FinishCategory.objects.filter(project=resolved_project, is_active=True).order_by("order", "name")
-            )
-        self.fields["required_finish_categories"].required = False
 
 
 class FinishCategoryForm(forms.ModelForm):
     class Meta:
         model = FinishCategory
-        fields = ["name", "order", "is_active"]
+        fields = ["name", "order", "allow_multiple", "is_active"]
         widgets = {
             "name": forms.TextInput(attrs={"class": "input input-bordered w-full"}),
             "order": forms.NumberInput(attrs={"class": "input input-bordered w-full"}),
+            "allow_multiple": forms.CheckboxInput(attrs={"class": "checkbox"}),
             "is_active": forms.CheckboxInput(attrs={"class": "checkbox"}),
         }
 
@@ -119,10 +110,17 @@ class FinishOptionForm(forms.ModelForm):
         required=False,
         widget=forms.TextInput(attrs={"class": "input input-bordered w-full", "inputmode": "numeric", "data-currency": "true"}),
     )
+    house_types = forms.ModelMultipleChoiceField(
+        label="Se ofrece en",
+        queryset=HouseType.objects.none(),
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "checkbox checkbox-sm"}),
+        help_text="Tipos de casa que ofrecen esta opción. El precio de cada casa se ajusta en su pestaña Acabados.",
+    )
 
     class Meta:
         model = FinishOption
-        fields = ["category", "name", "unit", "price", "max_value_per_unit", "description", "is_active"]
+        fields = ["category", "name", "unit", "price", "is_included", "max_value_per_unit", "description", "is_active"]
         widgets = {
             "category": forms.Select(attrs={"class": "select select-bordered w-full"}),
             "name": forms.TextInput(attrs={"class": "input input-bordered w-full"}),
@@ -130,10 +128,27 @@ class FinishOptionForm(forms.ModelForm):
             "price": forms.TextInput(attrs={"class": "input input-bordered w-full", "inputmode": "numeric", "data-currency": "true"}),
             "max_value_per_unit": forms.TextInput(attrs={"class": "input input-bordered w-full", "inputmode": "numeric", "data-currency": "true"}),
             "description": forms.Textarea(attrs={"class": "textarea textarea-bordered w-full", "rows": 3}),
+            "is_included": forms.CheckboxInput(attrs={"class": "checkbox"}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, project=None, **kwargs):
         super().__init__(*args, **kwargs)
+        if project is None and self.instance and self.instance.pk and self.instance.category_id:
+            project = self.instance.category.project
+        self.project = project
+        if project is not None:
+            self.fields["category"].queryset = FinishCategory.objects.filter(project=project).order_by("order", "name")
+            self.fields["category"].empty_label = "Elige una categoría"
+            self.fields["category"].label_from_instance = lambda category: category.name
+            house_types = HouseType.objects.filter(project=project).order_by("name")
+            self.fields["house_types"].queryset = house_types
+            self.fields["house_types"].label_from_instance = lambda house_type: house_type.name
+            if self.instance and self.instance.pk:
+                self.initial["house_types"] = list(
+                    self.instance.house_type_offers.values_list("house_type_id", flat=True)
+                )
+            else:
+                self.initial["house_types"] = list(house_types.values_list("id", flat=True))
         if self.instance and self.instance.pk:
             if self.instance.price is not None:
                 self.initial["price"] = f"{self.instance.price:.0f}"
@@ -157,3 +172,16 @@ class FinishOptionForm(forms.ModelForm):
     def clean_max_value_per_unit(self):
         value = self.cleaned_data.get("max_value_per_unit")
         return self._parse_currency(value)
+
+    def save_offers(self):
+        """Ofrece la opción en las casas marcadas y la quita de las desmarcadas.
+
+        Las casas que ya la ofrecían conservan su precio propio.
+        """
+        option = self.instance
+        selected = {ht.id for ht in self.cleaned_data.get("house_types") or []}
+        current = set(option.house_type_offers.values_list("house_type_id", flat=True))
+        option.house_type_offers.exclude(house_type_id__in=selected).delete()
+        HouseTypeFinish.objects.bulk_create(
+            HouseTypeFinish(house_type_id=ht_id, option=option) for ht_id in selected - current
+        )

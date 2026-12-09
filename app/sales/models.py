@@ -35,16 +35,65 @@ class Sale(models.Model):
 
     status = models.CharField(max_length=5, choices=State.choices, default=State.PENDING)
     
-    # Integraciones
+    # Congelado: al aprobar, el contrato guarda una copia de lo que mostraba.
+    # Desde ahí, cambios en el catálogo, el proyecto, los terceros o las
+    # plantillas ya no lo alteran. Mientras está pendiente se ve en vivo.
+    approved_at = models.DateTimeField("Fecha de aprobación", blank=True, null=True)
+    house_type_name = models.CharField("Tipo de casa (copia)", max_length=100, blank=True)
+    house_type_description = models.TextField("Descripción del tipo de casa (copia)", blank=True)
+    house_type_area = models.FloatField("Área del tipo de casa (copia)", blank=True, null=True)
+    house_type_base_price = models.DecimalField(
+        "Precio base del tipo de casa (copia)", max_digits=14, decimal_places=2, blank=True, null=True
+    )
+    snapshot = models.JSONField(
+        "Datos congelados",
+        default=dict,
+        blank=True,
+        help_text="Terceros y plazos tal como estaban al aprobar el contrato.",
+    )
+
+    # Documentos generados al aprobar
     contract_pdf = models.FileField(
         upload_to='contracts/',
         storage=PrivateMediaStorage(),
         null=True,
         blank=True
     )
+    pagare_pdf = models.FileField(
+        upload_to='contracts/',
+        storage=PrivateMediaStorage(),
+        null=True,
+        blank=True,
+    )
+    schedule_pdf = models.FileField(
+        upload_to='contracts/',
+        storage=PrivateMediaStorage(),
+        null=True,
+        blank=True,
+    )
     didit_session = models.CharField(max_length=200, blank=True)
 
     def __str__(self): return f"Venta {self.id}"
+
+    @property
+    def is_frozen(self):
+        return self.approved_at is not None
+
+    @property
+    def house_type_label(self):
+        return self.house_type_name or self.house_type.name
+
+    @property
+    def house_base_price(self):
+        if self.house_type_base_price is not None:
+            return self.house_type_base_price
+        return self.house_type.base_price
+
+    @property
+    def house_area(self):
+        if self.is_frozen:
+            return self.house_type_area
+        return self.house_type.area
 
     @property
     def contract_prefix(self):
@@ -132,6 +181,27 @@ class SaleFinish(models.Model):
     sale = models.ForeignKey(Sale, on_delete=models.CASCADE)
     finish = models.ForeignKey('inventory.FinishOption', on_delete=models.PROTECT)
     price_snapshot = models.DecimalField(max_digits=12, decimal_places=2)
+
+    # Copia del acabado al aprobar el contrato (ver Sale.approved_at)
+    finish_name = models.CharField("Acabado (copia)", max_length=150, blank=True)
+    category_name = models.CharField("Categoría (copia)", max_length=100, blank=True)
+    category_order = models.PositiveIntegerField("Orden de la categoría (copia)", blank=True, null=True)
+    description = models.TextField("Detalle técnico (copia)", blank=True)
+    unit = models.CharField("Unidad (copia)", max_length=30, blank=True)
+    max_value_per_unit = models.DecimalField(
+        "Valor tope (copia)", max_digits=12, decimal_places=2, blank=True, null=True
+    )
+
+    @property
+    def label(self):
+        return self.finish_name or self.finish.name
+
+    @property
+    def category_label(self):
+        if self.category_name:
+            return self.category_name
+        category = self.finish.category
+        return category.name if category else ""
 
 
 class ContractParty(models.Model):
@@ -282,6 +352,12 @@ class SaleAddendum(models.Model):
         blank=True,
     )
     signed_at = models.DateTimeField("Fecha de firma", blank=True, null=True)
+    generated_pdf = models.FileField(
+        "Acta generada al firmar",
+        upload_to="addenda/",
+        storage=PrivateMediaStorage(),
+        blank=True,
+    )
     annulled_at = models.DateTimeField("Fecha de anulación", blank=True, null=True)
     annulment_reason = models.CharField("Motivo de anulación", max_length=255, blank=True)
 

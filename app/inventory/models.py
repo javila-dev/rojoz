@@ -110,12 +110,6 @@ class HouseType(models.Model):
         blank=True,
         null=True,
     )
-    required_finish_categories = models.ManyToManyField(
-        "FinishCategory",
-        blank=True,
-        related_name="required_by_house_types",
-        verbose_name="Categorías de acabado obligatorias",
-    )
 
     # Anexos Técnicos (PDFs)
     blueprint_file = models.FileField(
@@ -135,6 +129,30 @@ class HouseType(models.Model):
     
     def __str__(self):
         return f"{self.name} - {self.project.name}"
+
+    def category_modes(self):
+        """{category_id: modo} de esta casa. Sin regla, la categoría es opcional."""
+        return dict(self.category_rules.values_list("category_id", "mode"))
+
+    def finish_prices(self):
+        """{option_id: precio} de los acabados que esta casa ofrece hoy.
+
+        Solo opciones y categorías activas, y fuera de las categorías marcadas
+        "No se ofrece". Un precio vacío en la casa usa el precio del catálogo.
+        """
+        hidden = {
+            cid for cid, mode in self.category_modes().items()
+            if mode == HouseTypeCategory.Mode.NOT_OFFERED
+        }
+        offers = self.finish_offers.select_related("option").filter(
+            option__is_active=True,
+            option__category__is_active=True,
+        )
+        return {
+            offer.option_id: offer.effective_price
+            for offer in offers
+            if offer.option.category_id not in hidden
+        }
 
 class House(models.Model):
     """
@@ -195,7 +213,11 @@ class FinishCategory(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='finish_categories')
     name = models.CharField("Nombre Categoría", max_length=100) # Ej: "Carpintería Metálica"
     order = models.PositiveIntegerField("Orden en Contrato", default=0)
-    is_required = models.BooleanField("Obligatoria", default=False)
+    allow_multiple = models.BooleanField(
+        "Permite elegir varias opciones",
+        default=False,
+        help_text="Si está apagado, en la venta solo se puede elegir una opción de esta categoría.",
+    )
     is_active = models.BooleanField("Activa", default=True)
     
     class Meta:
@@ -218,7 +240,17 @@ class FinishOption(models.Model):
         null=True,
     )
     name = models.CharField("Nombre del Acabado", max_length=150) # Ej: "Portón Eléctrico Ref. X"
-    price = models.DecimalField("Valor Adicional", max_digits=12, decimal_places=2)
+    price = models.DecimalField(
+        "Precio por defecto",
+        max_digits=12,
+        decimal_places=2,
+        help_text="Valor adicional al precio base. Cada tipo de casa puede usar otro precio.",
+    )
+    is_included = models.BooleanField(
+        "Incluida",
+        default=False,
+        help_text="Es la opción estándar: en la venta viene marcada por defecto.",
+    )
     unit = models.CharField(
         "Unidad",
         max_length=30,
@@ -226,10 +258,10 @@ class FinishOption(models.Model):
         help_text="Ej: m², unidad, ml, global",
     )
     max_value_per_unit = models.DecimalField(
-        "Monto Máximo por Unidad",
+        "Valor tope para el contrato",
         max_digits=12,
         decimal_places=2,
-        help_text="Valor máximo permitido para este acabado por unidad (ej. piso).",
+        help_text="Solo informativo: se imprime en el contrato junto a la unidad (ej. $80.000 / m²).",
         blank=True,
         null=True,
     )
@@ -260,3 +292,55 @@ class HouseFinish(models.Model):
 
     class Meta:
         unique_together = ('house', 'finish')
+
+
+class HouseTypeCategory(models.Model):
+    """Cómo se comporta una categoría de acabados en un tipo de casa."""
+
+    class Mode(models.TextChoices):
+        REQUIRED = "REQUIRED", "Obligatoria"
+        OPTIONAL = "OPTIONAL", "Opcional"
+        NOT_OFFERED = "NOT_OFFERED", "No se ofrece"
+
+    house_type = models.ForeignKey(HouseType, on_delete=models.CASCADE, related_name="category_rules")
+    category = models.ForeignKey(FinishCategory, on_delete=models.CASCADE, related_name="house_type_rules")
+    mode = models.CharField(max_length=12, choices=Mode.choices, default=Mode.OPTIONAL)
+
+    class Meta:
+        verbose_name = "Categoría de acabado por tipo de casa"
+        verbose_name_plural = "Categorías de acabado por tipo de casa"
+        constraints = [
+            models.UniqueConstraint(fields=["house_type", "category"], name="unique_house_type_category"),
+        ]
+
+    def __str__(self):
+        return f"{self.house_type.name} · {self.category.name}: {self.get_mode_display()}"
+
+
+class HouseTypeFinish(models.Model):
+    """Un acabado que el tipo de casa ofrece. Sin precio, usa el del catálogo."""
+
+    house_type = models.ForeignKey(HouseType, on_delete=models.CASCADE, related_name="finish_offers")
+    option = models.ForeignKey(FinishOption, on_delete=models.CASCADE, related_name="house_type_offers")
+    price = models.DecimalField(
+        "Precio en este tipo de casa",
+        max_digits=12,
+        decimal_places=2,
+        blank=True,
+        null=True,
+        help_text="Vacío = precio por defecto del catálogo.",
+    )
+
+    class Meta:
+        verbose_name = "Acabado por tipo de casa"
+        verbose_name_plural = "Acabados por tipo de casa"
+        constraints = [
+            models.UniqueConstraint(fields=["house_type", "option"], name="unique_house_type_option"),
+        ]
+
+    @property
+    def effective_price(self):
+        return self.price if self.price is not None else self.option.price
+
+    def __str__(self):
+        return f"{self.house_type.name} · {self.option.name}"

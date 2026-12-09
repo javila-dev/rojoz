@@ -9,6 +9,7 @@
         <div>
             <h1 class="text-3xl font-bold text-gray-900">Tipos de casa</h1>
             <p class="text-gray-600 mt-2">Proyecto: {{ project.name }}</p>
+            <p class="text-sm text-gray-500 mt-1">Paso 3 de 3 · Crea la casa y luego, en <strong>Acabados</strong>, elige qué se ofrece en ella y a qué precio.</p>
         </div>
         <a href="{% url 'inventory:project_settings' project.id %}" class="btn btn-neutral-elegant">Volver</a>
     </div>
@@ -36,7 +37,7 @@
                                 <th>Nombre</th>
                                 <th>Precio base</th>
                                 <th>Máx. descuento</th>
-                                <th>Categorías obligatorias</th>
+                                <th>Acabados</th>
                                 <th>Área</th>
                                 <th>Habitaciones</th>
                                 <th></th>
@@ -48,11 +49,12 @@
                                 <td class="font-semibold">{{ house_type.name }}</td>
                                 <td>${{ house_type.base_price|floatformat:0|intcomma }}</td>
                                 <td>{{ house_type.max_discount_percent|default:0 }}%</td>
-                                <td>{{ house_type.required_finish_categories.count }}</td>
+                                <td><a href="{% url 'inventory:house_type_finishes' project.id house_type.id %}" class="link link-hover">{% if house_type.finish_count %}{{ house_type.finish_count }} ofrecido{{ house_type.finish_count|pluralize }}{% else %}<span class="text-amber-700">Sin configurar</span>{% endif %}</a></td>
                                 <td>{{ house_type.area|default:"—" }}</td>
                                 <td>{{ house_type.rooms|default:"—" }}</td>
                                 <td class="text-right">
                                     <a href="{% url 'inventory:house_type_edit' project.id house_type.id %}" class="btn btn-xs btn-neutral-elegant">Editar</a>
+                                    <a href="{% url 'inventory:house_type_finishes' project.id house_type.id %}" class="btn btn-xs btn-outline">Acabados</a>
                                     <a href="{% url 'inventory:house_type_delete' project.id house_type.id %}" class="btn btn-xs btn-outline">Eliminar</a>
                                 </td>
                             </tr>
@@ -121,16 +123,11 @@
                             {{ form.bathrooms }}
                         </div>
                         <div>
-                            <label class="label"><span class="label-text">Duración (meses)</span></label>
+                            <label class="label"><span class="label-text">Duración de la obra (meses) <span class="block text-xs text-gray-500">Vacío: usa la del proyecto.</span></span></label>
                             {{ form.construction_duration_months }}
                         </div>
                     </div>
-                    <div>
-                        <label class="label"><span class="label-text">Categorías de acabado obligatorias</span></label>
-                        <div class="max-h-44 overflow-y-auto rounded-lg border border-gray-200 px-3 py-2 space-y-1 text-sm">
-                            {{ form.required_finish_categories }}
-                        </div>
-                    </div>
+                    <p class="text-xs text-gray-500">Al guardar pasas a configurar sus acabados: puedes copiarlos de otra casa.</p>
                     <button type="submit" class="btn btn-neutral-elegant w-full">Guardar</button>
                 </form>
             </div>

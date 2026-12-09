@@ -328,7 +328,7 @@ def schedule_pdf(request, sale_id):
         return _forbidden(request)
 
     sale = get_object_or_404(
-        Sale.objects.select_related("project", "payment_plan")
+        Sale.objects.select_related("project", "house_type", "payment_plan")
         .prefetch_related("parties", "payment_plan__schedule_items"),
         pk=sale_id,
     )
@@ -336,18 +336,12 @@ def schedule_pdf(request, sale_id):
     if not payment_plan:
         return _forbidden(request, "Este contrato no tiene plan de pago.")
 
-    context = {
-        "contract": sale,
-        "project": sale.project,
-        "parties": sale.parties.all(),
-        "schedule_items": payment_plan.contract_items(),
-    }
-    html_content = render_to_string("sales/contract_schedule_pdf.html", context)
-    buffer = BytesIO()
-    HTML(string=html_content, base_url=request.build_absolute_uri("/")).write_pdf(target=buffer)
-    buffer.seek(0)
+    from sales.freeze import frozen_pdf
+    from sales.views import render_schedule_pdf
+
+    content = frozen_pdf(sale, "schedule_pdf", render_schedule_pdf, request)
     filename = f"cronograma-contrato-{sale.contract_number or sale.id}.pdf"
-    response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+    response = HttpResponse(content, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="{filename}"'
     return response
 

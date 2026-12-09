@@ -22,9 +22,13 @@
                     {{ form.name }}
                 </div>
                 <div>
-                    <label class="label"><span class="label-text">Orden</span></label>
+                    <label class="label"><span class="label-text">Orden en el contrato <span class="block text-xs text-gray-500">1 sale primero. También ordena la lista en la venta.</span></span></label>
                     {{ form.order }}
                 </div>
+                <label class="label cursor-pointer justify-start gap-3">
+                    {{ form.allow_multiple }}
+                    <span class="label-text">Permite elegir varias opciones <span class="block text-xs text-gray-500">Si está apagado, en la venta se elige una sola opción.</span></span>
+                </label>
                 <label class="label cursor-pointer justify-start gap-3">
                     {{ form.is_active }}
                     <span class="label-text">Activa</span>

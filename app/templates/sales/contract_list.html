@@ -83,7 +83,7 @@
                             {% endfor %}
                         </td>
                         {% if not project %}<td class="hidden lg:table-cell text-gray-700">{{ contract.project.name }}</td>{% endif %}
-                        <td class="hidden 2xl:table-cell text-gray-700">{{ contract.house_type.name }}</td>
+                        <td class="hidden 2xl:table-cell text-gray-700">{{ contract.house_type_label }}</td>
                         <td class="hidden md:table-cell text-gray-700 whitespace-nowrap">{{ contract.lot_metadata.id_inmueble|default:"—" }}</td>
                         <td class="text-right whitespace-nowrap">$ {{ contract.final_price|floatformat:0|intcomma }}</td>
                         <td class="text-right whitespace-nowrap text-gray-600 hidden xl:table-cell">{{ contract.date_created|date:"d M Y" }}</td>

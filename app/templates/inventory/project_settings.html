@@ -106,32 +106,42 @@
         </div>
     </div>
 
-    <!-- Módulos del proyecto -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <!-- Casas y acabados: en el orden en que se configuran -->
+    <div class="mb-2">
+        <h2 class="text-lg font-semibold text-gray-900">Casas y acabados</h2>
+        <p class="text-sm text-gray-500">Configúralos en este orden. Lo que cambies aquí aplica a las ventas nuevas; los contratos aprobados no cambian.</p>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
         <div class="card bg-white border border-gray-200 shadow-sm">
             <div class="card-body space-y-2">
-                <h2 class="card-title">Tipos de casa</h2>
-                <p class="text-sm text-gray-500">Crea y edita prototipos.</p>
-                <a href="{% url 'inventory:house_type_list' project.id %}" class="btn btn-neutral-elegant w-full">Gestionar</a>
-            </div>
-        </div>
-
-        <div class="card bg-white border border-gray-200 shadow-sm">
-            <div class="card-body space-y-2">
+                <span class="text-xs font-semibold uppercase tracking-wide text-rojoz-600">Paso 1</span>
                 <h2 class="card-title">Categorías de acabados</h2>
-                <p class="text-sm text-gray-500">Organiza los acabados por categoría.</p>
+                <p class="text-sm text-gray-500">Los grupos de acabados: Pisos, Cocina, Ventanas… Aquí no van precios.</p>
                 <a href="{% url 'inventory:finish_category_list' project.id %}" class="btn btn-neutral-elegant w-full">Gestionar</a>
             </div>
         </div>
 
         <div class="card bg-white border border-gray-200 shadow-sm">
             <div class="card-body space-y-2">
-                <h2 class="card-title">Opciones de acabados</h2>
-                <p class="text-sm text-gray-500">Define acabados y valores.</p>
+                <span class="text-xs font-semibold uppercase tracking-wide text-rojoz-600">Paso 2</span>
+                <h2 class="card-title">Acabados</h2>
+                <p class="text-sm text-gray-500">Cada opción que se puede vender (ej. Porcelanato) con su precio por defecto.</p>
                 <a href="{% url 'inventory:finish_option_list' project.id %}" class="btn btn-neutral-elegant w-full">Gestionar</a>
             </div>
         </div>
 
+        <div class="card bg-white border border-gray-200 shadow-sm">
+            <div class="card-body space-y-2">
+                <span class="text-xs font-semibold uppercase tracking-wide text-rojoz-600">Paso 3</span>
+                <h2 class="card-title">Tipos de casa</h2>
+                <p class="text-sm text-gray-500">Cada casa con su precio y, en su pestaña Acabados, qué ofrece y a qué precio.</p>
+                <a href="{% url 'inventory:house_type_list' project.id %}" class="btn btn-neutral-elegant w-full">Gestionar</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Otros módulos del proyecto -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div class="card bg-white border border-gray-200 shadow-sm">
             <div class="card-body space-y-2">
                 <h2 class="card-title">Formas de pago</h2>

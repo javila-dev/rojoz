@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.urls import reverse
 
-from inventory.models import FinishCategory, FinishOption, HouseType
+from inventory.models import FinishCategory, FinishOption, HouseType, HouseTypeCategory, HouseTypeFinish
 from tests.base import BaseAppTestCase
 from tests.factories import Factory
 from users.models import RoleCode
@@ -28,26 +28,21 @@ class InventoryFlowTests(BaseAppTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Proyecto Norte")
 
-    def test_house_type_create_from_list_view(self):
-        category = FinishCategory.objects.create(
-            project=self.project,
-            name="Pisos",
-            order=1,
-            is_active=True,
-        )
+    def test_house_type_create_from_list_view_goes_to_finishes(self):
         response = self.client.post(
             reverse("inventory:house_type_list", kwargs={"project_id": self.project.id}),
             {
                 "name": "Casa Premium",
                 "base_price": "250000000",
                 "max_discount_percent": "0",
-                "required_finish_categories": [str(category.id)],
             },
         )
-        self.assertEqual(response.status_code, 302)
-        house_type = HouseType.objects.filter(project=self.project, name="Casa Premium").first()
-        self.assertIsNotNone(house_type)
-        self.assertEqual(list(house_type.required_finish_categories.values_list("id", flat=True)), [category.id])
+        house_type = HouseType.objects.get(project=self.project, name="Casa Premium")
+        self.assertRedirects(
+            response,
+            reverse("inventory:house_type_finishes", kwargs={"project_id": self.project.id, "pk": house_type.id}),
+            fetch_redirect_response=False,
+        )
 
     def test_house_type_create_supports_colombian_currency_format(self):
         response = self.client.post(
@@ -64,7 +59,7 @@ class InventoryFlowTests(BaseAppTestCase):
                 "inventory:finish_category_list",
                 kwargs={"project_id": self.project.id},
             ),
-            {"name": "Pisos", "order": 1, "is_required": True, "is_active": True},
+            {"name": "Pisos", "order": 1, "is_active": True},
         )
         self.assertEqual(category_response.status_code, 302)
         category = FinishCategory.objects.get(project=self.project, name="Pisos")
@@ -85,6 +80,131 @@ class InventoryFlowTests(BaseAppTestCase):
         self.assertEqual(option_response.status_code, 302)
         option = FinishOption.objects.get(category=category, name="Porcelanato")
         self.assertEqual(option.price, Decimal("1800000"))
+
+
+
+class HouseTypeFinishesTests(BaseAppTestCase):
+    def setUp(self):
+        self.project = Factory.project(name="Proyecto Acabados")
+        self.user = self.make_user(role=RoleCode.GERENTE, username="inv_acabados")
+        self.login_as(self.user)
+        self.grant_permissions(
+            RoleCode.GERENTE,
+            ["inventory:house_type_finishes", "inventory:finish_option_list", "inventory:finish_option_edit"],
+        )
+        self.one_floor = Factory.house_type(project=self.project, name="Casa 1 piso")
+        self.two_floors = Factory.house_type(project=self.project, name="Casa 2 pisos")
+        self.pisos = FinishCategory.objects.create(project=self.project, name="Pisos", order=1)
+        self.ceramica = FinishOption.objects.create(category=self.pisos, name="Cerámica", price=Decimal("0"), is_included=True)
+        self.porcelanato = FinishOption.objects.create(category=self.pisos, name="Porcelanato", price=Decimal("4800000"))
+        self.domotica = FinishCategory.objects.create(project=self.project, name="Domótica", order=2)
+        self.kit = FinishOption.objects.create(category=self.domotica, name="Kit básico", price=Decimal("3000000"))
+
+    def _url(self, house_type):
+        return reverse("inventory:house_type_finishes", kwargs={"project_id": self.project.id, "pk": house_type.id})
+
+    def test_page_renders_catalog(self):
+        response = self.client.get(self._url(self.two_floors))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Porcelanato")
+        self.assertContains(response, "Copiar de otra casa")
+
+    def test_save_offers_prices_and_modes(self):
+        response = self.client.post(
+            self._url(self.two_floors),
+            {
+                "action": "save",
+                f"mode_{self.pisos.id}": "REQUIRED",
+                f"mode_{self.domotica.id}": "NOT_OFFERED",
+                f"offer_{self.ceramica.id}": "on",
+                f"offer_{self.porcelanato.id}": "on",
+                f"price_{self.porcelanato.id}": "8.400.000",
+                f"offer_{self.kit.id}": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.two_floors.category_modes(),
+            {self.pisos.id: "REQUIRED", self.domotica.id: "NOT_OFFERED"},
+        )
+        # Domótica no se ofrece en esta casa: no entra en los precios de venta.
+        self.assertEqual(
+            self.two_floors.finish_prices(),
+            {self.ceramica.id: Decimal("0"), self.porcelanato.id: Decimal("8400000")},
+        )
+
+    def test_price_equal_to_catalog_follows_catalog(self):
+        self.client.post(
+            self._url(self.one_floor),
+            {"action": "save", f"offer_{self.porcelanato.id}": "on", f"price_{self.porcelanato.id}": "4.800.000"},
+        )
+        offer = HouseTypeFinish.objects.get(house_type=self.one_floor, option=self.porcelanato)
+        self.assertIsNone(offer.price)
+        self.porcelanato.price = Decimal("5000000")
+        self.porcelanato.save()
+        self.assertEqual(self.one_floor.finish_prices()[self.porcelanato.id], Decimal("5000000"))
+
+    def test_unchecked_option_is_no_longer_offered(self):
+        HouseTypeFinish.objects.create(house_type=self.one_floor, option=self.kit)
+        self.client.post(self._url(self.one_floor), {"action": "save"})
+        self.assertFalse(HouseTypeFinish.objects.filter(house_type=self.one_floor).exists())
+
+    def test_copy_replaces_configuration(self):
+        HouseTypeFinish.objects.create(house_type=self.two_floors, option=self.porcelanato, price=Decimal("8400000"))
+        HouseTypeCategory.objects.create(house_type=self.two_floors, category=self.pisos, mode="REQUIRED")
+        HouseTypeFinish.objects.create(house_type=self.one_floor, option=self.kit)
+
+        response = self.client.post(self._url(self.one_floor), {"action": "copy", "source": self.two_floors.id})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.one_floor.finish_prices(), {self.porcelanato.id: Decimal("8400000")})
+        self.assertEqual(self.one_floor.category_modes(), {self.pisos.id: "REQUIRED"})
+        # La casa de origen no cambia.
+        self.assertEqual(self.two_floors.finish_prices(), {self.porcelanato.id: Decimal("8400000")})
+
+    def test_copy_from_other_project_is_ignored(self):
+        other = Factory.house_type(project=Factory.project(name="Otro"))
+        self.client.post(self._url(self.one_floor), {"action": "copy", "source": other.id})
+        self.assertEqual(self.one_floor.finish_prices(), {})
+
+    def test_offer_full_catalog(self):
+        self.client.post(self._url(self.one_floor), {"action": "offer_all"})
+        self.assertEqual(
+            set(self.one_floor.finish_prices()),
+            {self.ceramica.id, self.porcelanato.id, self.kit.id},
+        )
+
+    def test_new_option_is_offered_in_selected_house_types(self):
+        response = self.client.post(
+            reverse("inventory:finish_option_list", kwargs={"project_id": self.project.id}),
+            {
+                "category": self.pisos.id,
+                "name": "Madera laminada",
+                "price": "6000000",
+                "is_active": True,
+                "house_types": [self.two_floors.id],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        madera = FinishOption.objects.get(name="Madera laminada")
+        self.assertIn(madera.id, self.two_floors.finish_prices())
+        self.assertNotIn(madera.id, self.one_floor.finish_prices())
+
+    def test_editing_option_keeps_house_price_override(self):
+        HouseTypeFinish.objects.create(house_type=self.two_floors, option=self.porcelanato, price=Decimal("8400000"))
+        response = self.client.post(
+            reverse("inventory:finish_option_edit", kwargs={"project_id": self.project.id, "pk": self.porcelanato.id}),
+            {
+                "category": self.pisos.id,
+                "name": "Porcelanato",
+                "price": "5000000",
+                "is_active": True,
+                "house_types": [self.one_floor.id, self.two_floors.id],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.two_floors.finish_prices()[self.porcelanato.id], Decimal("8400000"))
+        self.assertEqual(self.one_floor.finish_prices()[self.porcelanato.id], Decimal("5000000"))
 
 
 class InventoryListFilterTests(BaseAppTestCase):

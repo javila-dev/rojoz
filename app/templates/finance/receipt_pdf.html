@@ -391,8 +391,8 @@
         </div>
         <div class="info-card">
             <div class="label">Tipo de casa</div>
-            <div class="value">{{ sale.house_type.name }}</div>
-            <div class="sub">$ {{ sale.house_type.base_price|floatformat:0|intcomma }}</div>
+            <div class="value">{{ sale.house_type_label }}</div>
+            <div class="sub">$ {{ sale.house_base_price|floatformat:0|intcomma }}</div>
         </div>
         {% if receipt.addendum_id %}
         <div class="info-card">

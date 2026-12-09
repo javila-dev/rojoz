@@ -9,6 +9,7 @@
         <div>
             <h1 class="text-3xl font-bold text-gray-900">Opciones de acabados</h1>
             <p class="text-gray-600 mt-2">Proyecto: {{ project.name }}</p>
+            <p class="text-sm text-gray-500 mt-1">Paso 2 de 3 · Cada acabado que se puede vender, con su precio por defecto. Cada casa puede cambiar ese precio en su pestaña Acabados.</p>
         </div>
         <a href="{% url 'inventory:project_settings' project.id %}" class="btn btn-neutral-elegant">Volver</a>
     </div>
@@ -43,7 +44,7 @@
                                 <th>Nombre</th>
                                 <th>Categoría</th>
                                 <th>Unidad</th>
-                                <th>Precio</th>
+                                <th>Precio por defecto</th>
                                 <th>Activo</th>
                                 <th></th>
                             </tr>
@@ -51,7 +52,7 @@
                         <tbody>
                             {% for option in options %}
                             <tr>
-                                <td class="font-semibold">{{ option.name }}</td>
+                                <td class="font-semibold">{{ option.name }}{% if option.is_included %} <span class="badge badge-success badge-sm">incluida</span>{% endif %}</td>
                                 <td>{{ option.category.name }}</td>
                                 <td>{{ option.unit|default:"—" }}</td>
                                 <td>${{ option.price|floatformat:0|intcomma }}</td>
@@ -91,44 +92,7 @@
                 <h2 class="card-title">Nueva opción</h2>
                 <form method="post" class="space-y-3">
                     {% csrf_token %}
-                    {{ form.non_field_errors }}
-                    <div>
-                        <label class="label"><span class="label-text">Categoría</span></label>
-                        {{ form.category }}
-                        {{ form.category.errors }}
-                    </div>
-                    <div>
-                        <label class="label"><span class="label-text">Nombre</span></label>
-                        {{ form.name }}
-                        {{ form.name.errors }}
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="label"><span class="label-text">Precio</span></label>
-                            {{ form.price }}
-                            {{ form.price.errors }}
-                        </div>
-                        <div>
-                            <label class="label"><span class="label-text">Unidad</span></label>
-                            {{ form.unit }}
-                            {{ form.unit.errors }}
-                        </div>
-                    </div>
-                    <div>
-                        <label class="label"><span class="label-text">Máximo por unidad</span></label>
-                        {{ form.max_value_per_unit }}
-                        <p class="text-xs text-gray-500 mt-1">Tope por unidad (ej. porcelanato por m²).</p>
-                        {{ form.max_value_per_unit.errors }}
-                    </div>
-                    <div>
-                        <label class="label"><span class="label-text">Descripción</span></label>
-                        {{ form.description }}
-                        {{ form.description.errors }}
-                    </div>
-                    <div class="flex items-center gap-2">
-                        {{ form.is_active }}
-                        <span class="text-sm text-gray-700">Activo</span>
-                    </div>
+                    {% include "inventory/partials/finish_option_fields.html" %}
                     <button type="submit" class="btn btn-neutral-elegant w-full">Guardar</button>
                 </form>
             </div>

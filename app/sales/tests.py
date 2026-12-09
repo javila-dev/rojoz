@@ -1,10 +1,11 @@
+from decimal import Decimal
 import json
 from unittest.mock import MagicMock, patch
 from urllib.error import URLError
 
 from django.urls import reverse
 
-from inventory.models import FinishCategory, FinishOption
+from inventory.models import FinishCategory, FinishOption, HouseTypeCategory, HouseTypeFinish
 from sales.models import ContractParty, PaymentPlan, PaymentSchedule, Sale, SaleLog
 from users.models import RoleCode
 from users.models import IntegrationSettings
@@ -549,7 +550,10 @@ class SalesFlowTests(BaseAppTestCase):
             unit="m2",
             is_active=True,
         )
-        self.house_type.required_finish_categories.add(category)
+        HouseTypeCategory.objects.create(
+            house_type=self.house_type, category=category, mode=HouseTypeCategory.Mode.REQUIRED
+        )
+        HouseTypeFinish.objects.create(house_type=self.house_type, option=option)
         adjudicacion_id = "ADJ-REQ-CAT"
 
         mocked_response = MagicMock()
@@ -580,7 +584,7 @@ class SalesFlowTests(BaseAppTestCase):
         self.assertEqual(missing_response.status_code, 200)
         self.assertContains(
             missing_response,
-            "Debes seleccionar al menos un acabado en las categorías obligatorias: Pisos",
+            "Debes seleccionar un acabado en las categorías obligatorias: Pisos",
         )
 
         ok_response = self.client.post(
@@ -663,6 +667,108 @@ class SalesFlowTests(BaseAppTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("superan el máximo permitido", response.json()["error"])
 
+    def _finishes_post(self, mock_urlopen, adjudicacion_id, finish_option_ids):
+        mocked_response = MagicMock()
+        mocked_response.read.return_value = json.dumps(
+            {"adjudicaciones": [{"id": adjudicacion_id, "inmueble": {"id_inmueble": adjudicacion_id}, "titulares": [{"id": "111"}]}]}
+        ).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mocked_response
+        return self.client.post(
+            reverse(
+                "sales:sale_flow_finishes",
+                kwargs={"project_id": self.project.id, "adjudicacion_id": adjudicacion_id},
+            ),
+            data={
+                "house_type": str(self.house_type.id),
+                "titulares": ["111"],
+                "finish_options": [str(value) for value in finish_option_ids],
+                "discount_amount": "0",
+            },
+        )
+
+    @patch("sales.views.urlopen")
+    def test_sale_flow_finishes_keeps_only_options_offered_by_house_type(self, mock_urlopen):
+        pisos = FinishCategory.objects.create(project=self.project, name="Pisos", order=1)
+        offered = FinishOption.objects.create(category=pisos, name="Porcelanato", price="1800000")
+        other = FinishCategory.objects.create(project=self.project, name="Domótica", order=2)
+        not_offered = FinishOption.objects.create(category=other, name="Kit", price="3000000")
+        HouseTypeFinish.objects.create(house_type=self.house_type, option=offered)
+
+        response = self._finishes_post(mock_urlopen, "ADJ-OFFERED", [offered.id, not_offered.id])
+
+        self.assertEqual(response.status_code, 302)
+        state = self.client.session[f"sale_flow:{self.project.id}:ADJ-OFFERED"]
+        self.assertEqual(state["finish_option_ids"], [str(offered.id)])
+
+    @patch("sales.views.urlopen")
+    def test_sale_flow_finishes_allows_one_option_per_category_unless_multiple(self, mock_urlopen):
+        pisos = FinishCategory.objects.create(project=self.project, name="Pisos", order=1)
+        a = FinishOption.objects.create(category=pisos, name="Cerámica", price="0")
+        b = FinishOption.objects.create(category=pisos, name="Porcelanato", price="1800000")
+        HouseTypeFinish.objects.bulk_create(
+            [HouseTypeFinish(house_type=self.house_type, option=a), HouseTypeFinish(house_type=self.house_type, option=b)]
+        )
+
+        response = self._finishes_post(mock_urlopen, "ADJ-SINGLE", [a.id, b.id])
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Solo puedes elegir una opción en: Pisos")
+
+        pisos.allow_multiple = True
+        pisos.save(update_fields=["allow_multiple"])
+        response = self._finishes_post(mock_urlopen, "ADJ-MULTI", [a.id, b.id])
+        self.assertEqual(response.status_code, 302)
+
+    @patch("sales.views.urlopen")
+    def test_sale_flow_finishes_hides_category_not_offered_by_house_type(self, mock_urlopen):
+        domotica = FinishCategory.objects.create(project=self.project, name="Domótica", order=1)
+        kit = FinishOption.objects.create(category=domotica, name="Kit", price="3000000")
+        HouseTypeFinish.objects.create(house_type=self.house_type, option=kit)
+        HouseTypeCategory.objects.create(
+            house_type=self.house_type, category=domotica, mode=HouseTypeCategory.Mode.NOT_OFFERED
+        )
+
+        response = self._finishes_post(mock_urlopen, "ADJ-HIDDEN", [kit.id])
+
+        self.assertEqual(response.status_code, 302)
+        state = self.client.session[f"sale_flow:{self.project.id}:ADJ-HIDDEN"]
+        self.assertEqual(state["finish_option_ids"], [])
+
+    @patch("sales.views.urlopen")
+    def test_sale_flow_payment_confirm_uses_house_type_finish_price(self, mock_urlopen):
+        pisos = FinishCategory.objects.create(project=self.project, name="Pisos", order=1)
+        catalog = FinishOption.objects.create(category=pisos, name="Porcelanato", price="1800000")
+        cocina = FinishCategory.objects.create(project=self.project, name="Cocina", order=2)
+        default_priced = FinishOption.objects.create(category=cocina, name="Mesón cuarzo", price="3500000")
+        HouseTypeFinish.objects.create(house_type=self.house_type, option=catalog, price="2500000")
+        HouseTypeFinish.objects.create(house_type=self.house_type, option=default_priced)
+
+        adjudicacion_id = self._set_confirm_session("ADJ-HT-PRICE")
+        session = self.client.session
+        session[f"sale_flow:{self.project.id}:{adjudicacion_id}"]["finish_option_ids"] = [
+            str(catalog.id),
+            str(default_priced.id),
+        ]
+        session.save()
+        mocked_response = MagicMock()
+        mocked_response.read.return_value = json.dumps(
+            {"adjudicaciones": [{"id": adjudicacion_id, "inmueble": {"id_inmueble": "INM-HT"}, "titulares": []}]}
+        ).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mocked_response
+
+        response = self.client.post(
+            reverse(
+                "sales:sale_flow_payment_confirm",
+                kwargs={"project_id": self.project.id, "adjudicacion_id": adjudicacion_id},
+            )
+        )
+
+        self.assertEqual(response.status_code, 302)
+        sale = Sale.objects.get(project=self.project, adjudicacion_id=adjudicacion_id)
+        snapshots = dict(sale.salefinish_set.values_list("finish__name", "price_snapshot"))
+        self.assertEqual(snapshots["Porcelanato"], Decimal("2500000"))
+        self.assertEqual(snapshots["Mesón cuarzo"], Decimal("3500000"))
+        self.assertEqual(sale.final_price, self.house_type.base_price + Decimal("6000000"))
+
     @patch("sales.views.urlopen")
     def test_sale_flow_payment_confirm_validates_required_categories_by_house_type(self, mock_urlopen):
         category = FinishCategory.objects.create(
@@ -671,14 +777,17 @@ class SalesFlowTests(BaseAppTestCase):
             order=2,
             is_active=True,
         )
-        FinishOption.objects.create(
+        option = FinishOption.objects.create(
             category=category,
             name="Meson granito",
             price="2200000",
             unit="global",
             is_active=True,
         )
-        self.house_type.required_finish_categories.add(category)
+        HouseTypeCategory.objects.create(
+            house_type=self.house_type, category=category, mode=HouseTypeCategory.Mode.REQUIRED
+        )
+        HouseTypeFinish.objects.create(house_type=self.house_type, option=option)
         adjudicacion_id = self._set_confirm_session("ADJ-CONFIRM-REQ-CAT")
 
         mocked_response = MagicMock()
@@ -1334,3 +1443,167 @@ class SaleAddendumSignAnnulTests(BaseAppTestCase):
         self.assertEqual(self.addendum.schedule_items.count(), 3)
         detail = self.client.get(self._url("sales:addendum_detail"))
         self.assertContains(detail, "no se puede anular")
+
+
+class ContractFreezeTests(BaseAppTestCase):
+    """Al aprobar, el contrato queda como estaba aunque cambie el catálogo."""
+
+    TEMPLATE = (
+        "{{ venta.house_type.name }}|"
+        "{% for sf in acabados %}{{ sf.finish.category.name }}:{{ sf.finish.name }}:{{ sf.finish.unit }};{% endfor %}|"
+        "{% for c in clientes %}{{ c.full_name }}{% endfor %}|"
+        "{{ meses_inicio_obra }}"
+    )
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        from django.core.files.storage import InMemoryStorage
+
+        from sales.models import SaleAddendum, SaleFinish
+
+        self._storages = []
+        for model, name in (
+            (Sale, "contract_pdf"),
+            (Sale, "pagare_pdf"),
+            (Sale, "schedule_pdf"),
+            (SaleAddendum, "generated_pdf"),
+        ):
+            field = model._meta.get_field(name)
+            self._storages.append((field, field.storage))
+            field.storage = InMemoryStorage()
+
+        self.project = Factory.project(name="Proyecto Congelado", construction_start_months=24)
+        self.house_type = Factory.house_type(project=self.project, name="Casa Original", base_price=Decimal("100000000"))
+        self.category = FinishCategory.objects.create(project=self.project, name="Pisos", order=1)
+        self.option = FinishOption.objects.create(
+            category=self.category, name="Ceramica", price=Decimal("5000000"), unit="m2"
+        )
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / self.project.name).mkdir()
+        (tmp / self.project.name / "contrato.html").write_text(self.TEMPLATE, encoding="utf-8")
+        (tmp / self.project.name / "pagare.html").write_text(self.TEMPLATE, encoding="utf-8")
+        settings_override = self.settings(DOCUMENTS_TEMPLATES_BASE_DIR=str(tmp))
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+
+        # WeasyPrint de mentira: el "PDF" es el HTML, para poder leerlo
+        class FakeHTML:
+            def __init__(self, string="", **kwargs):
+                self.string = string
+
+            def write_pdf(self, target=None, **kwargs):
+                target.write(self.string.encode("utf-8"))
+
+        patcher = patch("sales.views.HTML", FakeHTML)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.user = self.make_user(role=RoleCode.DIRECTOR, username="congelado")
+        self.login_as(self.user)
+        self.grant_permissions(
+            RoleCode.DIRECTOR,
+            ["sales:contract_approve", "sales:contract_detail", "sales:contract_pdf", "sales:pagare_pdf"],
+        )
+
+        self.sale = Factory.sale(
+            project=self.project,
+            house_type=self.house_type,
+            contract_number=77,
+            final_price=Decimal("103000000"),
+            discount_amount=Decimal("2000000"),
+        )
+        SaleFinish.objects.create(sale=self.sale, finish=self.option, price_snapshot=Decimal("5000000"))
+        self.party = ContractParty.objects.create(document_number="123", full_name="Ana Original")
+        self.sale.parties.add(self.party)
+
+    def tearDown(self):
+        for field, storage in self._storages:
+            field.storage = storage
+
+    def _change_everything(self):
+        self.house_type.name = "Casa Renombrada"
+        self.house_type.base_price = Decimal("150000000")
+        self.house_type.save()
+        self.category.name = "Suelos"
+        self.category.save()
+        self.option.name = "Porcelanato"
+        self.option.unit = "ml"
+        self.option.save()
+        self.party.full_name = "Ana Cambiada"
+        self.party.save()
+        self.project.construction_start_months = 36
+        self.project.save()
+
+    def _pdf(self, name="sales:contract_pdf"):
+        response = self.client.get(reverse(name, kwargs={"pk": self.sale.id}))
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode("utf-8")
+
+    def _approve(self):
+        response = self.client.post(reverse("sales:contract_approve", kwargs={"pk": self.sale.id}))
+        self.assertEqual(response.status_code, 302)
+        self.sale.refresh_from_db()
+
+    def test_pending_contract_shows_live_data(self):
+        self._change_everything()
+        self.assertEqual(self._pdf(), "Casa Renombrada|Suelos:Porcelanato:ml;|Ana Cambiada|36")
+
+    def test_approval_stores_documents_and_snapshot(self):
+        self._approve()
+        self.assertIsNotNone(self.sale.approved_at)
+        self.assertEqual(self.sale.house_type_name, "Casa Original")
+        # Base cobrada = precio final + descuento - acabados
+        self.assertEqual(self.sale.house_type_base_price, Decimal("100000000"))
+        self.assertTrue(self.sale.contract_pdf)
+        self.assertTrue(self.sale.pagare_pdf)
+        self.assertFalse(self.sale.schedule_pdf)  # sin plan de pago no hay cronograma
+
+    def test_approved_contract_keeps_original_data(self):
+        self._approve()
+        self._change_everything()
+        expected = "Casa Original|Pisos:Ceramica:m2;|Ana Original|24"
+        self.assertEqual(self._pdf(), expected)
+        # El pagaré no recibe acabados ni meses de obra
+        self.assertEqual(self._pdf("sales:pagare_pdf"), "Casa Original||Ana Original|")
+
+    def test_regenerated_pdf_uses_frozen_data(self):
+        self._approve()
+        self._change_everything()
+        Sale.objects.filter(pk=self.sale.pk).update(contract_pdf="")
+        self.assertEqual(self._pdf(), "Casa Original|Pisos:Ceramica:m2;|Ana Original|24")
+        self.sale.refresh_from_db()
+        self.assertTrue(self.sale.contract_pdf)
+
+    def test_screens_show_frozen_names(self):
+        self._approve()
+        self._change_everything()
+        response = self.client.get(reverse("sales:contract_detail", kwargs={"pk": self.sale.id}))
+        self.assertContains(response, "Casa Original")
+        self.assertContains(response, "Ceramica")
+        self.assertNotContains(response, "Casa Renombrada")
+        self.assertNotContains(response, "Porcelanato")
+        self.sale.refresh_from_db()
+        self.assertEqual(self.sale.house_base_price, Decimal("100000000"))
+
+    def test_approve_twice_does_not_refreeze(self):
+        self._approve()
+        first = self.sale.approved_at
+        self._change_everything()
+        self._approve()
+        self.assertEqual(self.sale.approved_at, first)
+        self.assertEqual(self.sale.house_type_name, "Casa Original")
+
+    def test_freeze_contracts_command_stores_missing_pdfs(self):
+        from django.core.management import call_command
+
+        self._approve()
+        Sale.objects.filter(pk=self.sale.pk).update(contract_pdf="", pagare_pdf="")
+        call_command("freeze_contracts", stdout=MagicMock(), stderr=MagicMock())
+        self.sale.refresh_from_db()
+        self.assertTrue(self.sale.contract_pdf)
+        self.assertTrue(self.sale.pagare_pdf)

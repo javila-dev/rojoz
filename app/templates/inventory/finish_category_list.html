@@ -8,6 +8,7 @@
         <div>
             <h1 class="text-3xl font-bold text-gray-900">Categorías de acabados</h1>
             <p class="text-gray-600 mt-2">Proyecto: {{ project.name }}</p>
+            <p class="text-sm text-gray-500 mt-1">Paso 1 de 3 · Los grupos de acabados (Pisos, Cocina…). Después crea sus opciones en <a class="link" href="{% url 'inventory:finish_option_list' project.id %}">Acabados</a>.</p>
         </div>
         <a href="{% url 'inventory:project_settings' project.id %}" class="btn btn-neutral-elegant">Volver</a>
     </div>
@@ -40,6 +41,7 @@
                             <tr>
                                 <th>Nombre</th>
                                 <th>Orden</th>
+                                <th>Elección</th>
                                 <th>Activa</th>
                                 <th></th>
                             </tr>
@@ -49,6 +51,7 @@
                             <tr>
                                 <td class="font-semibold">{{ category.name }}</td>
                                 <td>{{ category.order }}</td>
+                                <td>{% if category.allow_multiple %}Varias{% else %}Una{% endif %}</td>
                                 <td>
                                     {% if category.is_active %}
                                     <span class="badge badge-success badge-sm">Sí</span>
@@ -91,9 +94,13 @@
                         {{ form.name }}
                     </div>
                     <div>
-                        <label class="label"><span class="label-text">Orden</span></label>
+                        <label class="label"><span class="label-text">Orden en el contrato <span class="block text-xs text-gray-500">1 sale primero. También ordena la lista en la venta.</span></span></label>
                         {{ form.order }}
                     </div>
+                    <label class="label cursor-pointer justify-start gap-3">
+                        {{ form.allow_multiple }}
+                        <span class="label-text">Permite elegir varias opciones <span class="block text-xs text-gray-500">Si está apagado, en la venta se elige una sola opción.</span></span>
+                    </label>
                     <label class="label cursor-pointer justify-start gap-3">
                         {{ form.is_active }}
                         <span class="label-text">Activa</span>

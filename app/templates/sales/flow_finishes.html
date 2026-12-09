@@ -93,7 +93,7 @@
                     <div class="divider my-4"></div>
                     <div class="space-y-3">
                         <h3 class="text-sm font-semibold text-gray-900">Agregar tercero diferente (AndinaSoft)</h3>
-                        <p class="text-xs text-gray-500">Abre el modal para buscar por nombre o documento.</p>
+                        <p class="text-xs text-gray-500">Búscalo por nombre o número de documento.</p>
                         <div>
                             <span class="text-xs uppercase text-gray-400">Terceros seleccionados</span>
                             <div id="external-party-selected" class="mt-2 space-y-2">
@@ -114,7 +114,7 @@
                 <div class="card-body space-y-4">
                     <div>
                         <h2 class="card-title">Tipo de casa</h2>
-                        <p class="text-sm text-gray-600">Selecciona el prototipo.</p>
+                        <p class="text-sm text-gray-600">Selecciona el tipo de casa que compra el cliente.</p>
                     </div>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {% for house_type in house_types %}
@@ -157,12 +157,13 @@
                 <div class="card-body space-y-4">
                     <div>
                         <h2 class="card-title">Acabados</h2>
-                        <p class="text-sm text-gray-600">Selecciona los acabados adicionales.</p>
+                        <p class="text-sm text-gray-600">Se muestran los acabados que ofrece la casa elegida, con su precio. Las opciones incluidas ya vienen marcadas.</p>
                     </div>
+                    <p id="no-finishes-note" class="text-sm text-gray-500 hidden">Este tipo de casa no tiene acabados configurados.</p>
                     {% for category in finish_categories %}
-                    <details class="border border-gray-100 rounded-lg bg-white group" data-category-id="{{ category.id }}">
+                    <details class="border border-gray-100 rounded-lg bg-white group finish-category" data-category-id="{{ category.id }}" data-allow-multiple="{{ category.allow_multiple|yesno:'1,0' }}">
                         <summary class="flex items-center justify-between gap-4 px-4 py-3 cursor-pointer select-none">
-                            <span class="text-sm font-semibold text-gray-900">{{ category.name }}</span>
+                            <span class="text-sm font-semibold text-gray-900">{{ category.name }}{% if category.allow_multiple %} <span class="text-xs font-normal text-gray-500">· puedes elegir varias</span>{% endif %}</span>
                             <div class="flex items-center gap-3">
                                 <span
                                     id="required-category-badge-{{ category.id }}"
@@ -178,7 +179,7 @@
                         </summary>
                         <div class="px-4 pb-4 grid grid-cols-1 md:grid-cols-2 gap-3">
                             {% for option in category.options.all %}
-                            <label class="flex items-start gap-3 p-3 border border-gray-200 rounded-lg hover:border-gray-300">
+                            <label class="flex items-start gap-3 p-3 border border-gray-200 rounded-lg hover:border-gray-300 finish-option-label">
                                 <input
                                     type="checkbox"
                                     class="checkbox checkbox-sm finish-option"
@@ -187,11 +188,12 @@
                                     data-price="{{ option.price }}"
                                     data-category-id="{{ category.id }}"
                                     data-name="{{ option.name }}"
+                                    data-included="{{ option.is_included|yesno:'1,0' }}"
                                     {% if option.id|stringformat:"s" in selected_finish_ids %}checked{% endif %}
                                 />
                                 <div>
-                                    <div class="text-sm font-medium text-gray-900">{{ option.name }}</div>
-                                    <div class="text-xs text-gray-500">+ ${{ option.price|floatformat:0|intcomma }}</div>
+                                    <div class="text-sm font-medium text-gray-900">{{ option.name }}{% if option.is_included %} <span class="badge badge-success badge-sm">incluida</span>{% endif %}</div>
+                                    <div class="text-xs text-gray-500 finish-option-price">+ ${{ option.price|floatformat:0|intcomma }}</div>
                                 </div>
                             </label>
                             {% endfor %}
@@ -331,16 +333,17 @@
 {% endblock %}
 
 {% block extra_scripts %}
-{{ required_category_ids_by_house_type|json_script:"required-categories-by-house-type" }}
+{{ house_type_configs|json_script:"house-type-configs" }}
 <script>
     (function () {
         const formatter = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
         const houseTypeInputs = Array.from(document.querySelectorAll('input[name="house_type"]'));
         const finishInputs = Array.from(document.querySelectorAll(".finish-option"));
-        const requiredCategoriesByHouseTypeEl = document.getElementById("required-categories-by-house-type");
-        const requiredCategoriesByHouseType = requiredCategoriesByHouseTypeEl
-            ? JSON.parse(requiredCategoriesByHouseTypeEl.textContent || "{}")
-            : {};
+        const houseTypeConfigsEl = document.getElementById("house-type-configs");
+        const houseTypeConfigs = houseTypeConfigsEl ? JSON.parse(houseTypeConfigsEl.textContent || "{}") : {};
+        const categoryEls = Array.from(document.querySelectorAll(".finish-category"));
+        const noFinishesNote = document.getElementById("no-finishes-note");
+        const preselectIncluded = {{ preselect_included|yesno:"true,false" }};
         const baseEl = document.getElementById("base-price");
         const finishesEl = document.getElementById("finishes-price");
         const totalEl = document.getElementById("total-price");
@@ -361,9 +364,58 @@
             return selected ? selected.value : "";
         };
 
+        const getConfig = () => houseTypeConfigs[getSelectedHouseTypeId()] || { modes: {}, prices: {} };
+
         const getRequiredCategoryIds = () => {
-            const houseTypeId = getSelectedHouseTypeId();
-            return new Set((requiredCategoriesByHouseType[houseTypeId] || []).map((value) => String(value)));
+            const modes = getConfig().modes || {};
+            return new Set(Object.keys(modes).filter((id) => modes[id] === "REQUIRED"));
+        };
+
+        // Muestra solo lo que ofrece la casa elegida, con su precio. Lo que no
+        // ofrece queda deshabilitado para que no se envíe.
+        const applyHouseTypeConfig = ({ fillIncluded }) => {
+            const { modes = {}, prices = {} } = getConfig();
+            let visibleCategories = 0;
+            categoryEls.forEach((categoryEl) => {
+                const categoryId = categoryEl.dataset.categoryId;
+                const categoryHidden = modes[categoryId] === "NOT_OFFERED";
+                let visibleOptions = 0;
+                categoryEl.querySelectorAll(".finish-option").forEach((input) => {
+                    const label = input.closest(".finish-option-label");
+                    const price = prices[input.value];
+                    const offered = !categoryHidden && price !== undefined;
+                    label.classList.toggle("hidden", !offered);
+                    input.disabled = !offered;
+                    if (!offered) {
+                        input.checked = false;
+                        return;
+                    }
+                    visibleOptions += 1;
+                    input.dataset.price = price;
+                    const value = parseFloat(price) || 0;
+                    label.querySelector(".finish-option-price").textContent = value ? `+ ${formatter.format(value)}` : "Sin costo adicional";
+                });
+                categoryEl.classList.toggle("hidden", visibleOptions === 0);
+                if (visibleOptions) visibleCategories += 1;
+                if (fillIncluded && visibleOptions) {
+                    const enabled = Array.from(categoryEl.querySelectorAll(".finish-option:not(:disabled)"));
+                    if (!enabled.some((input) => input.checked)) {
+                        const included = enabled.find((input) => input.dataset.included === "1");
+                        if (included) included.checked = true;
+                    }
+                }
+            });
+            if (noFinishesNote) noFinishesNote.classList.toggle("hidden", visibleCategories > 0 || !categoryEls.length);
+        };
+
+        // En las categorías de una sola opción, marcar una desmarca las demás.
+        const enforceSingleChoice = (input) => {
+            if (!input.checked) return;
+            const categoryEl = input.closest(".finish-category");
+            if (!categoryEl || categoryEl.dataset.allowMultiple === "1") return;
+            categoryEl.querySelectorAll(".finish-option").forEach((other) => {
+                if (other !== input) other.checked = false;
+            });
         };
 
         const getBasePrice = () => {
@@ -473,8 +525,19 @@
             updateCategorySummaries();
         };
 
-        houseTypeInputs.forEach((input) => input.addEventListener("change", updateTotals));
-        finishInputs.forEach((input) => input.addEventListener("change", updateTotals));
+        houseTypeInputs.forEach((input) =>
+            input.addEventListener("change", () => {
+                applyHouseTypeConfig({ fillIncluded: true });
+                updateTotals();
+            })
+        );
+        finishInputs.forEach((input) =>
+            input.addEventListener("change", () => {
+                enforceSingleChoice(input);
+                updateTotals();
+            })
+        );
+        applyHouseTypeConfig({ fillIncluded: preselectIncluded });
         if (discountPercentEl) {
             discountPercentEl.addEventListener("input", () => {
                 lastDiscountSource = "percent";

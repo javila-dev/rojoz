@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Acabados de {{ house_type.name }} - {{ project.name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <div class="flex items-start justify-between gap-6">
+        <div>
+            <h1 class="text-3xl font-bold text-gray-900">{{ house_type.name }}</h1>
+            <p class="text-gray-600 mt-2">Proyecto: {{ project.name }} · Precio base ${{ house_type.base_price|floatformat:0|intcomma }}</p>
+        </div>
+        <a href="{% url 'inventory:house_type_list' project.id %}" class="btn btn-neutral-elegant">Volver</a>
+    </div>
+
+    {% include "inventory/partials/house_type_tabs.html" with active="finishes" %}
+    {% include "sales/partials/messages.html" %}
+
+    <div class="card bg-white border border-gray-200 shadow-sm">
+        <div class="card-body gap-3">
+            {% if not has_offers %}
+            <div>
+                <h2 class="font-semibold text-gray-900">Esta casa todavía no ofrece acabados</h2>
+                <p class="text-sm text-gray-600 mt-1">Cópialos de otra casa parecida, o empieza con todo el catálogo y quita lo que no aplique.</p>
+            </div>
+            {% else %}
+            <div>
+                <h2 class="font-semibold text-gray-900">¿Otra casa tiene los mismos acabados?</h2>
+                <p class="text-sm text-gray-600 mt-1">Copiar reemplaza la configuración de esta casa. Después ajustas solo lo que cambie.</p>
+            </div>
+            {% endif %}
+            <div class="flex flex-col sm:flex-row gap-2">
+                {% if other_house_types %}
+                <form method="post" class="flex flex-col sm:flex-row gap-2 flex-1" id="copy-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="copy">
+                    <label class="sr-only" for="copy-source">Copiar acabados de</label>
+                    <select id="copy-source" name="source" class="select select-bordered select-sm flex-1">
+                        <option value="">Copiar de otra casa…</option>
+                        {% for other in other_house_types %}
+                        <option value="{{ other.id }}">{{ other.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn btn-sm btn-neutral-elegant"><i class="ri-file-copy-line" aria-hidden="true"></i> Copiar acabados</button>
+                </form>
+                {% endif %}
+                {% if not has_offers %}
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="offer_all">
+                    <button type="submit" class="btn btn-sm btn-outline w-full sm:w-auto">Ofrecer todo el catálogo</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    {% if rows %}
+    <form method="post" class="space-y-4" id="finishes-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save">
+        <div class="rounded-xl border border-gray-200 bg-gray-50 px-5 py-4 text-sm text-gray-600">
+            <p class="font-semibold text-gray-800 mb-2">Cómo leer esta pantalla</p>
+            <ul class="space-y-1.5">
+                <li><strong>Regla de cada categoría</strong> (selector a la derecha):
+                    <em>Obligatoria</em>, el asesor debe elegir una opción para poder vender;
+                    <em>Opcional</em>, puede dejarla sin elegir;
+                    <em>No se ofrece</em>, la categoría no aparece al vender esta casa.</li>
+                <li><strong>Casilla marcada</strong>: esa opción se puede vender en esta casa. Desmárcala si no aplica.</li>
+                <li><strong>Precio</strong>: déjalo vacío para usar el precio por defecto (el gris). Escribe un valor solo si en esta casa cuesta distinto.</li>
+                <li><span class="badge badge-success badge-sm">incluida</span> es la opción estándar: aparece ya marcada al vender.</li>
+            </ul>
+        </div>
+
+        {% for row in rows %}
+        <section class="card bg-white border border-gray-200 shadow-sm" data-category>
+            <div class="card-body gap-0 p-0">
+                <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-gray-100">
+                    <div>
+                        <h2 class="font-semibold text-gray-900">{{ row.category.name }}</h2>
+                        <p class="text-xs text-gray-500">{% if row.category.allow_multiple %}Se pueden elegir varias opciones{% else %}Se elige una opción{% endif %}</p>
+                    </div>
+                    <label class="flex items-center gap-2 text-sm text-gray-600">
+                        <span class="sr-only">Regla de {{ row.category.name }} en esta casa</span>
+                        <select name="mode_{{ row.category.id }}" class="select select-bordered select-sm" data-mode>
+                            {% for value, label in modes %}
+                            <option value="{{ value }}" {% if value == row.mode %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                </div>
+                <div data-options>
+                    {% if row.options %}
+                    <div class="hidden sm:grid grid-cols-[auto_1fr_10rem_11rem] gap-x-3 px-5 pt-2 text-[11px] uppercase tracking-wide text-gray-400">
+                        <span class="w-4"></span><span>Opción</span><span>Precio por defecto</span><span>Precio en esta casa</span>
+                    </div>
+                    {% endif %}
+                    {% for item in row.options %}
+                    <div class="grid grid-cols-[auto_1fr] sm:grid-cols-[auto_1fr_10rem_11rem] items-center gap-x-3 gap-y-1 px-5 py-2.5 border-b border-gray-50 last:border-0" data-option-row>
+                        <input type="checkbox" class="checkbox checkbox-sm" name="offer_{{ item.option.id }}" id="offer_{{ item.option.id }}" {% if item.offered %}checked{% endif %} data-offer>
+                        <label for="offer_{{ item.option.id }}" class="text-sm text-gray-900 cursor-pointer">
+                            {{ item.option.name }}
+                            {% if item.option.is_included %}<span class="badge badge-success badge-sm ml-1">incluida</span>{% endif %}
+                        </label>
+                        <span class="text-xs text-gray-500 col-start-2 sm:col-start-auto"><span class="sm:hidden">Por defecto </span>${{ item.option.price|floatformat:0|intcomma }}{% if item.option.unit %} · {{ item.option.unit }}{% endif %}</span>
+                        <div class="col-start-2 sm:col-start-auto">
+                            <label class="sr-only" for="price_{{ item.option.id }}">Precio de {{ item.option.name }} en {{ house_type.name }}</label>
+                            <input type="text" id="price_{{ item.option.id }}" name="price_{{ item.option.id }}"
+                                   class="input input-bordered input-sm w-full{% if item.price is not None %} border-rojoz-500 font-semibold{% endif %}"
+                                   inputmode="numeric" data-currency="true"
+                                   placeholder="{{ item.option.price|floatformat:0|intcomma }}"
+                                   value="{% if item.price is not None %}{{ item.price|floatformat:0 }}{% endif %}" data-price>
+                        </div>
+                    </div>
+                    {% empty %}
+                    <p class="px-5 py-3 text-sm text-gray-500">Esta categoría no tiene opciones activas.</p>
+                    {% endfor %}
+                </div>
+                <p class="px-5 py-3 text-sm text-gray-500 hidden" data-not-offered-note>Esta categoría no aparece en la venta de esta casa.</p>
+            </div>
+        </section>
+        {% endfor %}
+
+        <div class="sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-md">
+            <p class="text-xs text-gray-500">Los cambios aplican a las ventas nuevas. Los contratos aprobados no cambian.</p>
+            <button type="submit" class="btn btn-neutral-elegant shrink-0">Guardar acabados</button>
+        </div>
+    </form>
+    {% else %}
+    <div class="card bg-white border border-gray-200 shadow-sm">
+        <div class="card-body">
+            <h2 class="font-semibold text-gray-900">Primero crea el catálogo del proyecto</h2>
+            <p class="text-sm text-gray-600">Las categorías y opciones de acabado se crean una vez por proyecto, y luego cada casa elige cuáles ofrece.</p>
+            <div class="flex gap-2 mt-2">
+                <a href="{% url 'inventory:finish_category_list' project.id %}" class="btn btn-sm btn-neutral-elegant">Categorías de acabados</a>
+                <a href="{% url 'inventory:finish_option_list' project.id %}" class="btn btn-sm btn-outline">Opciones de acabados</a>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    (function () {
+        const toNumber = (value) => value.replace(/[^\d]/g, "");
+        const format = (value) => (value ? new Intl.NumberFormat("es-CO").format(parseInt(value, 10)) : "");
+        document.querySelectorAll('input[data-currency="true"]').forEach((input) => {
+            input.value = format(toNumber(input.value));
+            input.addEventListener("input", () => { input.value = format(toNumber(input.value)); });
+        });
+
+        const syncRow = (row) => {
+            const offer = row.querySelector("[data-offer]");
+            const price = row.querySelector("[data-price]");
+            row.classList.toggle("opacity-50", !offer.checked);
+            if (price) price.readOnly = !offer.checked;
+        };
+        const syncCategory = (section) => {
+            const mode = section.querySelector("[data-mode]").value;
+            const hidden = mode === "NOT_OFFERED";
+            section.querySelector("[data-options]").classList.toggle("hidden", hidden);
+            section.querySelector("[data-not-offered-note]").classList.toggle("hidden", !hidden);
+        };
+        document.querySelectorAll("[data-option-row]").forEach((row) => {
+            syncRow(row);
+            row.querySelector("[data-offer]").addEventListener("change", () => syncRow(row));
+        });
+        document.querySelectorAll("[data-category]").forEach((section) => {
+            syncCategory(section);
+            section.querySelector("[data-mode]").addEventListener("change", () => syncCategory(section));
+        });
+
+        const copyForm = document.getElementById("copy-form");
+        if (copyForm) {
+            copyForm.addEventListener("submit", (event) => {
+                const select = copyForm.querySelector("select");
+                if (!select.value) {
+                    event.preventDefault();
+                    select.classList.add("select-error");
+                    select.focus();
+                    return;
+                }
+                const name = select.options[select.selectedIndex].text;
+                if (!confirm(`Se reemplazarán los acabados de esta casa por los de ${name}. ¿Continuar?`)) {
+                    event.preventDefault();
+                }
+            });
+            copyForm.querySelector("select").addEventListener("change", (e) => e.target.classList.remove("select-error"));
+        }
+    })();
+</script>
+{% endblock %}
